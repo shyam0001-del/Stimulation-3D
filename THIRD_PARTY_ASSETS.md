@@ -109,18 +109,18 @@ All runtime audio files are stored locally under `public/audio/environment/` in 
 - **Modifications**: Extracted 14.0s calm coastal/open-air breeze segment with 1.5s equal-power crossfade loop (`wind_gentle.m4a`).
 
 ### 6.6 Moderate Wind Gusts (`wind_gust.m4a`)
-- **Asset Title**: Bourne woods windy 2020-05-05 0753.mp3
-- **Author**: Robert EA Harvey
-- **Source**: [Wikimedia Commons](https://commons.wikimedia.org/wiki/File%3ABourne_woods_windy_2020-05-05_0753.mp3)
-- **License**: [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0)
-- **Modifications**: Extracted 14.0s breeze/gust swell segment with 1.5s equal-power crossfade loop (`wind_gust.m4a`).
+- **Asset Title**: Vento fisterra.ogg (gust segment)
+- **Author**: Escoitar.org
+- **Source**: [Wikimedia Commons](https://commons.wikimedia.org/wiki/File%3AVento_fisterra.ogg)
+- **License**: Public Domain
+- **Modifications**: Extracted 14.0s stronger open-air wind gust segment (`180s–194s`) with 45 Hz high-pass / 2.4 kHz low-pass clean-up, 1.5s equal-power crossfade loop, and zero insect-band bleed (`wind_gust.m4a`).
 
 ### 6.7 Daytime Outdoor Woodland Ambience (`daytime_ambience.m4a`)
-- **Asset Title**: Bourne woods windy 2020-05-05 0806.mp3
-- **Author**: Robert EA Harvey
-- **Source**: [Wikimedia Commons](https://commons.wikimedia.org/wiki/File%3ABourne_woods_windy_2020-05-05_0806.mp3)
+- **Asset Title**: Wind in Swedish pine forest at 25 mps.ogg
+- **Author**: W.carter
+- **Source**: [Wikimedia Commons](https://commons.wikimedia.org/wiki/File%3AWind_in_Swedish_pine_forest_at_25_mps.ogg)
 - **License**: [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0)
-- **Modifications**: Extracted 15.0s calm outdoor parkland air segment with 1.5s equal-power crossfade loop (`daytime_ambience.m4a`).
+- **Modifications**: Extracted 15.0s calm daytime outdoor parkland breeze through foliage (`30s–45s`) with 70 Hz high-pass / 2.6 kHz low-pass clean-up and 1.5s equal-power crossfade loop (`daytime_ambience.m4a`), free of nocturnal insect/cricket stridulation.
 
 ### 6.8 Rustling Tree Leaves (`leaves_rustle.m4a`)
 - **Asset Title**: Rustling leaves (Gravity Sound).wav

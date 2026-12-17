@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { GameState, CVR_LANDMARKS, LandmarkLocation } from '../types/game';
+import { GameState, CVR_LANDMARKS, LandmarkLocation, AudioSettingsState } from '../types/game';
 import {
   MapPin,
   Activity,
@@ -21,6 +21,8 @@ import {
   Sun,
   Moon,
   FastForward,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 
 interface SandboxHUDProps {
@@ -32,6 +34,9 @@ interface SandboxHUDProps {
   onSetRealTime?: () => void;
   onPreviewMinutes?: (totalMinutes: number) => void;
   onToggleAccelerated?: () => void;
+  onUpdateAudio?: (
+    patch: Partial<Pick<AudioSettingsState, 'masterVolume' | 'environmentalVolume' | 'birdVolume' | 'windVolume' | 'muted'>>
+  ) => void;
 }
 
 export const SandboxHUD: React.FC<SandboxHUDProps> = ({
@@ -43,10 +48,12 @@ export const SandboxHUD: React.FC<SandboxHUDProps> = ({
   onSetRealTime,
   onPreviewMinutes,
   onToggleAccelerated,
+  onUpdateAudio,
 }) => {
   const minimapCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [isTeleportOpen, setIsTeleportOpen] = useState(false);
   const [isMinimapExpanded, setIsMinimapExpanded] = useState(false);
+  const [isAudioOpen, setIsAudioOpen] = useState(false);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -664,6 +671,95 @@ export const SandboxHUD: React.FC<SandboxHUDProps> = ({
                   <span>Reset IST</span>
                 </button>
               </div>
+            </div>
+          )}
+
+          {/* Compact Spatial Audio Settings Pill & Collapsible Mixer */}
+          {state.audio && (
+            <div
+              className="pointer-events-auto relative w-full max-w-[360px]"
+              aria-label="Environmental Audio Controls"
+              onMouseDown={(e) => e.stopPropagation()}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-slate-900/90 border border-white/15 shadow-lg backdrop-blur-md text-[11px]">
+                <button
+                  type="button"
+                  data-audio-action="toggle-panel"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setIsAudioOpen((v) => !v);
+                    e.currentTarget.blur();
+                  }}
+                  className="flex items-center gap-1.5 text-slate-200 hover:text-white font-semibold cursor-pointer"
+                >
+                  {state.audio.muted ? (
+                    <VolumeX className="w-3.5 h-3.5 text-rose-400" />
+                  ) : (
+                    <Volume2 className="w-3.5 h-3.5 text-emerald-400" />
+                  )}
+                  <span>Audio</span>
+                  <span className="text-[10px] font-mono text-slate-400">
+                    {state.audio.muted ? 'MUTED' : `${Math.round(state.audio.masterVolume * 100)}%`}
+                  </span>
+                  <ChevronDown
+                    className={`w-3 h-3 text-slate-400 transition-transform ${isAudioOpen ? 'rotate-180' : ''}`}
+                  />
+                </button>
+
+                <button
+                  type="button"
+                  data-audio-action="toggle-mute"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onUpdateAudio?.({ muted: !state.audio!.muted });
+                    e.currentTarget.blur();
+                  }}
+                  className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border transition-all cursor-pointer ${
+                    state.audio.muted
+                      ? 'bg-rose-500/20 text-rose-200 border-rose-400/40'
+                      : 'bg-emerald-500/15 text-emerald-200 border-emerald-400/35 hover:bg-emerald-500/25'
+                  }`}
+                >
+                  {state.audio.muted ? 'Unmute' : 'Mute'}
+                </button>
+              </div>
+
+              {isAudioOpen && (
+                <div className="mt-1.5 p-2.5 rounded-xl bg-slate-900/95 border border-white/15 shadow-2xl backdrop-blur-xl flex flex-col gap-1.5 text-[11px]">
+                  {[
+                    { key: 'masterVolume' as const, label: 'Master', val: state.audio.masterVolume },
+                    { key: 'environmentalVolume' as const, label: 'Environment', val: state.audio.environmentalVolume },
+                    { key: 'birdVolume' as const, label: 'Birds', val: state.audio.birdVolume },
+                    { key: 'windVolume' as const, label: 'Wind & Leaves', val: state.audio.windVolume },
+                  ].map((ch) => (
+                    <div key={ch.key} className="flex items-center justify-between gap-2">
+                      <span className="text-slate-300 w-24 shrink-0 text-[10px] font-medium">{ch.label}</span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        step={1}
+                        aria-label={`${ch.label} volume`}
+                        data-audio-slider={ch.key}
+                        value={Math.round(ch.val * 100)}
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onChange={(e) => {
+                          onUpdateAudio?.({ [ch.key]: Number(e.target.value) / 100 });
+                        }}
+                        onMouseUp={(e) => e.currentTarget.blur()}
+                        onTouchEnd={(e) => e.currentTarget.blur()}
+                        className="w-full h-1 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-emerald-400"
+                      />
+                      <span className="w-8 text-right font-mono text-[10px] text-slate-300">
+                        {Math.round(ch.val * 100)}%
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </div>

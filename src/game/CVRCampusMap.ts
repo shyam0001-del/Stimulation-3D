@@ -68,7 +68,7 @@ export class CVRCampusMap {
   private gateDownlightMat?: THREE.MeshStandardMaterial;
   private lightPoolMesh?: THREE.InstancedMesh;
   private lightPoolMat?: THREE.MeshBasicMaterial;
-  private dynamicNightLights: { light: THREE.PointLight; maxIntensity: number }[] = [];
+  private dynamicNightLights: { light: THREE.PointLight | THREE.SpotLight; maxIntensity: number }[] = [];
   private signEmissiveMats: { mat: THREE.MeshStandardMaterial; scale: number }[] = [];
 
   // Materials dictionary
@@ -1894,10 +1894,10 @@ export class CVRCampusMap {
     this.addBox(25.0, 6.3, gz - 0.71, 15.4, 0.88, 0.03, this.materials.gateDarkFrame, 0, false);
     this.addBox(25.0, 6.3, gz - 0.725, 15.0, 0.78, 0.02, this.materials.monumentCharcoal, 0, false);
 
-    // Recessed Warm Downlight Spotlights under Lintel (activated dynamically from dusk to dawn)
+    // Recessed Warm-White (3200K) Downlight Spotlights under Lintel (activated dynamically from dusk to dawn)
     const downlightMat = new THREE.MeshStandardMaterial({
       color: 0xd6d3c9,
-      emissive: 0xffe8b0,
+      emissive: 0xffe6c4,
       emissiveIntensity: 0,
       roughness: 0.25,
     });
@@ -3457,18 +3457,18 @@ export class CVRCampusMap {
     this.lightPoolMat = poolMat;
     this.disposables.push(poolGeo, poolMat);
 
-    const warmStreetColor = new THREE.Color(0xffdba4);
-    const parkWarmColor = new THREE.Color(0xffd28c);
-    const neutralBayColor = new THREE.Color(0xe2edff);
-    const portalWarmColor = new THREE.Color(0xffe4b5);
+    const warmStreetColor = new THREE.Color(0xffe1b8); // ~3100K warm-white streetlamp
+    const parkWarmColor = new THREE.Color(0xffdba8);   // ~3000K warm garden bollard
+    const neutralBayColor = new THREE.Color(0xe6effc); // ~4500K neutral bus bay fill
+    const portalWarmColor = new THREE.Color(0xffe9cc); // ~3200K warm-white architectural
 
     const pools: { x: number; y: number; z: number; radius: number; color: THREE.Color; strength: number }[] = [
-      // Main Entrance Portal, Forecourt, Emblem Monument, Security Cabin & Bus Exit
-      { x: 25.0, y: 0.04, z: -172.0, radius: 15.0, color: portalWarmColor, strength: 0.44 },
-      { x: 25.0, y: 0.04, z: -178.5, radius: 11.5, color: portalWarmColor, strength: 0.26 },
-      { x: 13.1, y: 0.04, z: -176.2, radius: 10.5, color: portalWarmColor, strength: 0.38 },
-      { x: 6.2, y: 0.04, z: -173.5, radius: 8.5, color: portalWarmColor, strength: 0.32 },
-      { x: -3.75, y: 0.04, z: -172.0, radius: 10.0, color: neutralBayColor, strength: 0.26 },
+      // Main Entrance Portal, Forecourt, Emblem Monument, Security Cabin & Bus Exit (restrained floor pools to avoid paver blowout)
+      { x: 25.0, y: 0.04, z: -172.0, radius: 13.5, color: portalWarmColor, strength: 0.14 },
+      { x: 25.0, y: 0.04, z: -178.5, radius: 10.5, color: portalWarmColor, strength: 0.09 },
+      { x: 13.1, y: 0.04, z: -176.2, radius: 9.5, color: portalWarmColor, strength: 0.12 },
+      { x: 6.2, y: 0.04, z: -173.5, radius: 8.0, color: portalWarmColor, strength: 0.10 },
+      { x: -3.75, y: 0.04, z: -172.0, radius: 9.5, color: neutralBayColor, strength: 0.12 },
 
       // Existing 9 Spine Avenue Streetlights (preserving darker unlit intervals between poles)
       ...[-145, -115, -85, -55, -25, 5, 35, 65, 95].map((sz, idx) => ({
@@ -3538,7 +3538,28 @@ export class CVRCampusMap {
     this.group.add(poolMesh);
     this.disposables.push(poolMesh);
 
-    // 10 Selective Non-Shadow Dynamic PointLights for realistic architectural/vehicle/avatar relief
+    // Calibrated Warm-White Directional Portal & Architectural Night Lighting (3000-3500K, natural decay)
+    // 1) Focused downward SpotLight under entrance lintel: illuminates portal pillars, gates & forecourt without glaring behind trees
+    const portalSpot = new THREE.SpotLight(0xffe8cb, 0, 18, Math.PI * 0.28, 0.85, 2.0);
+    portalSpot.position.set(25.0, 5.72, -172.8);
+    portalSpot.target.position.set(25.0, 0.0, -173.5);
+    portalSpot.castShadow = false;
+    portalSpot.visible = false;
+    this.group.add(portalSpot, portalSpot.target);
+    this.dynamicNightLights.push({ light: portalSpot, maxIntensity: 24 });
+    this.disposables.push(portalSpot);
+
+    // 2) Focused architectural SpotLight aimed onto metallic 3D "CVR COLLEGE OF ENGINEERING" lettering & fascia (no tree spill behind gate)
+    const letteringSpot = new THREE.SpotLight(0xfff1dc, 0, 20, Math.PI * 0.36, 0.85, 2.0);
+    letteringSpot.position.set(25.0, 10.2, -182.0);
+    letteringSpot.target.position.set(25.0, 6.3, -172.0);
+    letteringSpot.castShadow = false;
+    letteringSpot.visible = false;
+    this.group.add(letteringSpot, letteringSpot.target);
+    this.dynamicNightLights.push({ light: letteringSpot, maxIntensity: 26 });
+    this.disposables.push(letteringSpot);
+
+    // Selective Non-Shadow Dynamic PointLights for localized architectural/vehicle/street relief
     const pointConfigs: {
       x: number;
       y: number;
@@ -3548,26 +3569,24 @@ export class CVRCampusMap {
       distance: number;
       decay: number;
     }[] = [
-      // Main Entrance Portal Under-Lintel (wood pillars, wrought-iron gates, road)
-      { x: 25.0, y: 5.4, z: -172.0, color: 0xffe4b2, intensity: 30, distance: 26, decay: 1.55 },
-      // Original CVR Emblem, Bronze Plaque, Ashlar Planter & Sandstone Wall
-      { x: 13.1, y: 4.8, z: -176.0, color: 0xfff0d2, intensity: 28, distance: 18, decay: 1.55 },
-      // Metallic 3D "CVR COLLEGE OF ENGINEERING" Lettering & Gate Top
-      { x: 25.0, y: 8.8, z: -178.0, color: 0xfff5e0, intensity: 42, distance: 30, decay: 1.30 },
-      // Entrance Avenue North Streetlight
-      { x: 25.0, y: 6.2, z: -145.0, color: 0xffdfab, intensity: 22, distance: 26, decay: 1.60 },
+      // Gentle warm-white fill under Main Entrance Portal arch (kept low-range to protect backdrop trees & pavers)
+      { x: 25.0, y: 4.8, z: -174.5, color: 0xffe8cb, intensity: 6.5, distance: 12.5, decay: 2.0 },
+      // Original CVR Emblem, Bronze Plaque, Ashlar Planter & Sandstone Wall (~3200K warm-white)
+      { x: 13.1, y: 4.6, z: -175.8, color: 0xffebd0, intensity: 11.5, distance: 13.5, decay: 2.0 },
+      // Entrance Avenue North Streetlight (~3100K warm-white)
+      { x: 25.0, y: 6.2, z: -145.0, color: 0xffe2bc, intensity: 15, distance: 24, decay: 1.85 },
       // Round Inner Junction & Crosswalk
-      { x: 25.0, y: 6.2, z: -110.0, color: 0xffe8c8, intensity: 24, distance: 28, decay: 1.60 },
+      { x: 25.0, y: 6.2, z: -110.0, color: 0xffe8c8, intensity: 20, distance: 26, decay: 1.75 },
       // Bus Parking Ground West Overhead Fill (even, non-glaring)
-      { x: 64.0, y: 12.0, z: -143.0, color: 0xe6effc, intensity: 44, distance: 56, decay: 1.35 },
+      { x: 64.0, y: 12.0, z: -143.0, color: 0xe6effc, intensity: 40, distance: 56, decay: 1.35 },
       // Bus Parking Ground East Overhead Fill (even, non-glaring)
-      { x: 116.0, y: 12.0, z: -143.0, color: 0xe6effc, intensity: 44, distance: 56, decay: 1.35 },
+      { x: 116.0, y: 12.0, z: -143.0, color: 0xe6effc, intensity: 40, distance: 56, decay: 1.35 },
       // Main Block Double-Height East Portico & Steps
-      { x: 15.5, y: 6.4, z: -75.0, color: 0xffe5b8, intensity: 34, distance: 28, decay: 1.55 },
+      { x: 15.5, y: 6.4, z: -75.0, color: 0xffe5b8, intensity: 30, distance: 26, decay: 1.65 },
       // PG Block East Entrance & Signboard
-      { x: -41.5, y: 6.8, z: -75.0, color: 0xffe9c8, intensity: 32, distance: 28, decay: 1.55 },
+      { x: -41.5, y: 6.8, z: -75.0, color: 0xffe9c8, intensity: 28, distance: 26, decay: 1.65 },
       // CVR Park Central Pathway & Landscaping
-      { x: 79.5, y: 5.5, z: -72.0, color: 0xffd9a0, intensity: 26, distance: 34, decay: 1.65 },
+      { x: 79.5, y: 5.5, z: -72.0, color: 0xffdfb0, intensity: 22, distance: 32, decay: 1.75 },
     ];
 
     pointConfigs.forEach((cfg) => {
@@ -3592,7 +3611,7 @@ export class CVRCampusMap {
       this.lampEmissiveMat.emissiveIntensity = f * 2.0;
     }
     if (this.gateDownlightMat) {
-      this.gateDownlightMat.emissiveIntensity = f * 2.2;
+      this.gateDownlightMat.emissiveIntensity = f * 1.45;
     }
     for (const entry of this.signEmissiveMats) {
       entry.mat.emissiveIntensity = f * entry.scale;

@@ -23,6 +23,7 @@ export class LivingSky {
   private cloudCamera: THREE.OrthographicCamera;
   private cloudQuadGeo: THREE.PlaneGeometry;
   private simTime = 0;
+  private driftOffset = new THREE.Vector2(0, 0);
   private frameCounter = 0;
   private hasRenderedClouds = false;
   private sunDirection: THREE.Vector3;
@@ -57,6 +58,7 @@ export class LivingSky {
     this.cloudPassMaterial = new THREE.ShaderMaterial({
       uniforms: {
         uTime: { value: 0.0 },
+        uCloudDrift: { value: new THREE.Vector2(0, 0) },
         uSunDirection: { value: this.sunDirection },
         uWind: { value: wind.clone().normalize() },
         uWindSpeed: { value: windSpeed },
@@ -80,6 +82,7 @@ export class LivingSky {
       `,
       fragmentShader: `
         uniform float uTime;
+        uniform vec2 uCloudDrift;
         uniform vec3 uSunDirection;
         uniform vec2 uWind;
         uniform float uWindSpeed;
@@ -186,10 +189,9 @@ export class LivingSky {
           // Spherical atmospheric shell projection (offset away from noise origin to avoid simplex lattice alignment)
           float domeProjection = 1.0 / (sqrt(y * y + 0.065) + 0.18 * y);
           vec2 cloudUV = dir.xz * domeProjection * 0.32 + vec2(17.3, 31.7);
-          float t = uTime * uWindSpeed;
 
-          // LAYER 1: Cumulus Clouds with Domain Warping
-          vec2 cumulusUV = cloudUV * 0.85 + uWind * t;
+          // LAYER 1: Cumulus Clouds with Domain Warping synced identically with wind & world cloud shadows
+          vec2 cumulusUV = cloudUV * 0.85 - uCloudDrift;
           vec2 warpOffset = domainWarp(cumulusUV * 1.1, uTime * 0.04);
           float cumulusNoise = fbm4(cumulusUV + warpOffset * 0.42);
           float cumulusRaw = cumulusNoise * 0.5 + 0.5;
@@ -200,7 +202,7 @@ export class LivingSky {
           // LAYER 2: Wispy High-Altitude Cirrus Clouds (skip if occluded by thick cumulus)
           float cirrusDensity = 0.0;
           if (cumulusDensity < 0.96) {
-            vec2 cirrusUV = cloudUV * 2.2 + (uWind * 1.45 + vec2(0.12, -0.06)) * (t * 1.35);
+            vec2 cirrusUV = cloudUV * 2.2 - (uWind * 1.45 + vec2(0.12, -0.06)) * (uCloudDrift.x * 0.2 + uCloudDrift.y * 0.2 + uTime * 0.022);
             float c1 = snoise(vec2(cirrusUV.x * 2.5 + cirrusUV.y * 0.7, cirrusUV.y * 0.55));
             float c2 = snoise(vec2(cirrusUV.x * 4.0, cirrusUV.y * 1.1 + uTime * 0.015));
             float cirrusRaw = (c1 * 0.65 + c2 * 0.35) * 0.5 + 0.5;
@@ -438,6 +440,11 @@ export class LivingSky {
     this.mesh.position.copy(cameraPosition);
     const dt = Math.min(deltaTime, 0.1);
     this.simTime += dt;
+    const wDir = this.cloudPassMaterial.uniforms.uWind.value as THREE.Vector2;
+    const wSpd = this.cloudPassMaterial.uniforms.uWindSpeed.value as number;
+    this.driftOffset.x += wDir.x * wSpd * dt;
+    this.driftOffset.y += wDir.y * wSpd * dt;
+    this.cloudPassMaterial.uniforms.uCloudDrift.value.copy(this.driftOffset);
     this.cloudPassMaterial.uniforms.uTime.value = this.simTime;
     this.material.uniforms.uTime.value = this.simTime;
 
@@ -489,6 +496,29 @@ export class LivingSky {
    */
   public setCloudCoverage(coverage: number): void {
     this.cloudPassMaterial.uniforms.uCloudCoverage.value = THREE.MathUtils.clamp(coverage, 0.1, 0.9);
+    this.hasRenderedClouds = false;
+  }
+
+  public getCloudCoverage(): number {
+    return this.cloudPassMaterial.uniforms.uCloudCoverage.value as number;
+  }
+
+  public getDriftOffset(): THREE.Vector2 {
+    return this.driftOffset;
+  }
+
+  public getMorphTime(): number {
+    return this.simTime;
+  }
+
+  public advanceDriftForTimeJump(simulatedMinutesDelta: number): void {
+    if (Math.abs(simulatedMinutesDelta) <= 0.5) return;
+    const wDir = this.cloudPassMaterial.uniforms.uWind.value as THREE.Vector2;
+    const wSpd = this.cloudPassMaterial.uniforms.uWindSpeed.value as number;
+    const simSeconds = simulatedMinutesDelta * 60 * 0.08; // Gentle smooth cloud phase progression across manual jumps
+    this.driftOffset.x += wDir.x * wSpd * simSeconds;
+    this.driftOffset.y += wDir.y * wSpd * simSeconds;
+    this.cloudPassMaterial.uniforms.uCloudDrift.value.copy(this.driftOffset);
     this.hasRenderedClouds = false;
   }
 

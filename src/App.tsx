@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { GameEngine } from './game/GameEngine';
 import { SandboxHUD } from './components/SandboxHUD';
 import { CharacterSelectModal } from './components/CharacterSelectModal';
-import { GameState, CharacterPreset, CHARACTER_PRESETS } from './types/game';
+import { GameState, CharacterPreset, CHARACTER_PRESETS, AudioSettingsState } from './types/game';
 import { Loader2 } from 'lucide-react';
 
 const INITIAL_GAME_STATE: GameState = {
@@ -163,6 +163,13 @@ export const App: React.FC = () => {
     }
   }, []);
 
+  const handleUpdateAudio = useCallback(
+    (patch: Partial<Pick<AudioSettingsState, 'masterVolume' | 'environmentalVolume' | 'birdVolume' | 'windVolume' | 'muted'>>) => {
+      engineRef.current?.updateAudioSettings(patch);
+    },
+    []
+  );
+
   return (
     <div className="relative w-screen h-screen overflow-hidden bg-slate-950 font-sans select-none">
       {/* 3D WebGL Canvas */}
@@ -212,6 +219,7 @@ export const App: React.FC = () => {
           onSetRealTime={handleSetRealTime}
           onPreviewMinutes={handlePreviewMinutes}
           onToggleAccelerated={handleToggleAccelerated}
+          onUpdateAudio={handleUpdateAudio}
         />
       )}
 

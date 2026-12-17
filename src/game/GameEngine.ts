@@ -8,7 +8,9 @@ import { VehicleController } from './VehicleController';
 import { ThirdPersonCamera } from './ThirdPersonCamera';
 import { DayNightCycle, AtmosphereFrame, IBLStopDescriptor } from './DayNightCycle';
 import { EnvironmentalWind } from './EnvironmentalWind';
-import { GameState } from '../types/game';
+import { CloudShadowSystem } from './CloudShadowSystem';
+import { EnvironmentalAudioSystem } from './EnvironmentalAudioSystem';
+import { GameState, AudioSettingsState } from '../types/game';
 
 export class GameEngine {
   private canvas: HTMLCanvasElement;
@@ -21,6 +23,7 @@ export class GameEngine {
   public livingSky!: LivingSky;
   public dayNightCycle!: DayNightCycle;
   public wind!: EnvironmentalWind;
+  public cloudShadows!: CloudShadowSystem;
   private readonly fogColor = new THREE.Color(0xc5d7e8);
   private iblStopTextures: THREE.Texture[] = [];
   private activeIblStopIndex = -1;
@@ -31,6 +34,7 @@ export class GameEngine {
   public vehicles!: VehicleController;
   public cameraController!: ThirdPersonCamera;
   public birds!: BirdWildlifeSystem;
+  public audio!: EnvironmentalAudioSystem;
 
   // Fixed Timestep Loop Accumulator (60Hz physics for Apple Silicon & desktop)
   private readonly fixedTimeStep = 1 / 60;
@@ -39,6 +43,14 @@ export class GameEngine {
   private animationFrameId: number | null = null;
   private isRunning = false;
   private isDisposed = false;
+  private asyncGLBAttachTimer = 0;
+  private asyncGLBScanRemaining = 20.0;
+  private readonly shadowRayOrigin = { x: 0, y: 0, z: 0 };
+  private readonly shadowRayDir = { x: 0, y: -1, z: 0 };
+  private playerContactShadowMesh: THREE.Mesh | null = null;
+  private playerContactShadowMat: THREE.MeshBasicMaterial | null = null;
+  private playerContactShadowTex: THREE.CanvasTexture | null = null;
+  private lastGroundedShadowY = 0.03;
 
   // FPS and State Reporting
   private stateCallback: ((state: GameState) => void) | null = null;
@@ -106,17 +118,20 @@ export class GameEngine {
     this.applyAtmosphereFrame(initialFrame, true);
     this.dayNightCycle.onResync(() => {
       this.applyAtmosphereFrame(this.dayNightCycle.update(0), true);
+      this.audio?.handleTimeJump();
     });
 
-    // 6. Initialize Shared Environmental Wind & Build CVR Campus Layout + Colliders
+    // 6. Initialize Shared Environmental Wind, Cloud Shadow System & Build CVR Campus Layout + Colliders
     this.wind = new EnvironmentalWind();
+    this.cloudShadows = new CloudShadowSystem();
     this.livingSky.syncWind(this.wind.cloudSpeed, this.wind.windDir);
     this.campus = new CVRCampusMap(this.physics, this.wind);
     this.scene.add(this.campus.group);
     this.applyAtmosphereFrame(initialFrame, true);
 
-    // 7. Spawn Rigged Humanoid Student Character
+    // 7. Spawn Rigged Humanoid Student Character & soft contact grounding shadow
     this.player = new PlayerController(this.scene, this.physics);
+    this.initPlayerContactShadow();
 
     // 8. Spawn Interactive Vehicles (CVR Bus, Campus Car, Campus Scooter)
     this.vehicles = new VehicleController(this.scene, this.physics);
@@ -132,6 +147,13 @@ export class GameEngine {
     // 10. Setup Smooth Orbit Camera with physics raycasting for spring-arm collision
     this.cameraController = new ThirdPersonCamera(this.canvas, this.physics);
 
+    // 11. Initialize Spatial Environmental Audio System (single AudioListener on camera)
+    this.audio = new EnvironmentalAudioSystem(
+      this.scene,
+      this.cameraController.camera,
+      this.birds.getHeroTreePositions()
+    );
+
     // Sync Reset Gate (R) from PlayerController directly to GameEngine reset
     this.player.onResetRequested = () => {
       this.resetPlayerPosition();
@@ -145,6 +167,9 @@ export class GameEngine {
       5.2,
       { x: spawn.x, y: spawn.y + 0.42, z: spawn.z }
     );
+
+    // Patch all scene lit materials with shared GPU world-space cloud shadows (trees, roads, buses, buildings, birds, player)
+    this.cloudShadows.attachToObject(this.scene);
 
     // Pre-compile both daytime & dusk campus light shader variants during load so dusk never stalls FPS
     this.campus.setNightLightingFactor(0.01);
@@ -305,6 +330,19 @@ export class GameEngine {
       forceCloudRefresh,
     });
 
+    if (this.cloudShadows && this.renderer && this.livingSky) {
+      if (forceCloudRefresh) this.cloudShadows.invalidate();
+      this.cloudShadows.update(
+        this.renderer,
+        this.sunVec,
+        frame.solar.elevationDeg,
+        this.livingSky.getDriftOffset(),
+        this.livingSky.getMorphTime(),
+        this.livingSky.getCloudCoverage(),
+        forceCloudRefresh
+      );
+    }
+
     // Gradually activate campus street/architectural lighting from sunset (+4 deg) through civil dusk (-5.5 deg)
     if (this.campus) {
       const t = THREE.MathUtils.clamp((4.0 - frame.solar.elevationDeg) / 9.5, 0, 1);
@@ -322,12 +360,27 @@ export class GameEngine {
         isTimeJump: forceCloudRefresh,
       });
     }
+
+    if (this.player && this.physics) {
+      this.updatePlayerContactShadow(frame.solar.elevationDeg);
+    }
+  }
+
+  private finishTimeModeTransition(prevMinutes: number): void {
+    const nextFrame = this.dayNightCycle.getCurrentFrame();
+    let deltaMinutes = nextFrame.solar.minutesSinceMidnight - prevMinutes;
+    if (deltaMinutes < -720) deltaMinutes += 1440;
+    else if (deltaMinutes > 720) deltaMinutes -= 1440;
+    this.livingSky?.advanceDriftForTimeJump(deltaMinutes);
+    this.applyAtmosphereFrame(nextFrame, true);
+    this.audio?.handleTimeJump();
+    this.reportState();
   }
 
   public setTimePreview(hours: number, minutes = 0, seconds = 0): void {
+    const prevMinutes = this.dayNightCycle.getCurrentFrame().solar.minutesSinceMidnight;
     this.dayNightCycle.setPreviewTime(hours, minutes, seconds);
-    this.applyAtmosphereFrame(this.dayNightCycle.getCurrentFrame(), true);
-    this.reportState();
+    this.finishTimeModeTransition(prevMinutes);
   }
 
   public setDateTimePreview(
@@ -338,21 +391,21 @@ export class GameEngine {
     minutes = 0,
     seconds = 0
   ): void {
+    const prevMinutes = this.dayNightCycle.getCurrentFrame().solar.minutesSinceMidnight;
     this.dayNightCycle.setPreviewDateTime(year, month, day, hours, minutes, seconds);
-    this.applyAtmosphereFrame(this.dayNightCycle.getCurrentFrame(), true);
-    this.reportState();
+    this.finishTimeModeTransition(prevMinutes);
   }
 
   public setRealTimeMode(): void {
+    const prevMinutes = this.dayNightCycle.getCurrentFrame().solar.minutesSinceMidnight;
     this.dayNightCycle.setRealTimeMode();
-    this.applyAtmosphereFrame(this.dayNightCycle.getCurrentFrame(), true);
-    this.reportState();
+    this.finishTimeModeTransition(prevMinutes);
   }
 
   public setAcceleratedDayNight(speedMultiplier = 60, startFromHour?: number): void {
+    const prevMinutes = this.dayNightCycle.getCurrentFrame().solar.minutesSinceMidnight;
     this.dayNightCycle.setAcceleratedMode(speedMultiplier, startFromHour);
-    this.applyAtmosphereFrame(this.dayNightCycle.getCurrentFrame(), true);
-    this.reportState();
+    this.finishTimeModeTransition(prevMinutes);
   }
 
   private handleKeyDown(e: KeyboardEvent): void {
@@ -418,6 +471,7 @@ export class GameEngine {
 
     // Continuous 24-hour Hyderabad Day/Night Cycle & Sky Updates
     const atmosphereFrame = this.dayNightCycle.update(frameDelta);
+    this.updatePlayerContactShadow(atmosphereFrame.solar.elevationDeg);
     this.applyAtmosphereFrame(atmosphereFrame, false);
 
     // Determine target entity for camera & sunlight
@@ -450,7 +504,26 @@ export class GameEngine {
     // Update Shared Wind, Living Sky & continuous cloud simulation
     this.wind.update(frameDelta);
     this.livingSky.syncWind(this.wind.cloudSpeed, this.wind.windDir);
-    this.livingSky.update(frameDelta, this.cameraController.camera.position, this.renderer);
+    const cloudDt = this.dayNightCycle.getMode() === 'ACCELERATED' ? frameDelta * 2.5 : frameDelta;
+    this.livingSky.update(cloudDt, this.cameraController.camera.position, this.renderer);
+    this.cloudShadows.update(
+      this.renderer,
+      this.sunVec,
+      atmosphereFrame.solar.elevationDeg,
+      this.livingSky.getDriftOffset(),
+      this.livingSky.getMorphTime(),
+      this.livingSky.getCloudCoverage()
+    );
+
+    // Attach cloud shadows cleanly to any async-loaded GLB models (trees, pigeons, eagle, buses, characters) during load window
+    if (this.asyncGLBScanRemaining > 0) {
+      this.asyncGLBScanRemaining -= frameDelta;
+      this.asyncGLBAttachTimer -= frameDelta;
+      if (this.asyncGLBAttachTimer <= 0) {
+        this.asyncGLBAttachTimer = 0.75;
+        this.cloudShadows.attachToObject(this.scene);
+      }
+    }
 
     // Update Bird Wildlife System (flocks, branch lifecycle, obstacle & vehicle avoidance, live wind perch sync)
     const activeVehiclePositions: { x: number; y: number; z: number }[] = [];
@@ -464,6 +537,17 @@ export class GameEngine {
       this.cameraController.camera.position,
       activeVehiclePositions,
       this.wind
+    );
+
+    // Update Spatial Environmental Audio (wind, leaves, spatial bird calls, zone & day/night ambience)
+    const audioZone = this.campus.detectZone(focusPos);
+    this.audio.update(
+      frameDelta,
+      focusPos,
+      audioZone.zone,
+      atmosphereFrame.solar.elevationDeg,
+      this.wind,
+      this.birds
     );
 
     // Render WebGL frame
@@ -546,11 +630,27 @@ export class GameEngine {
           moonAzimuthDeg: solar.lunar.azimuthDeg,
         };
       })(),
+      audio: this.audio ? this.audio.getSettings() : undefined,
     });
+  }
+
+  public updateAudioSettings(
+    patch: Partial<Pick<AudioSettingsState, 'masterVolume' | 'environmentalVolume' | 'birdVolume' | 'windVolume' | 'muted'>>
+  ): void {
+    if (!this.audio) return;
+    const prev = this.audio.getSettings();
+    const nextMuted = patch.muted !== undefined ? Boolean(patch.muted) : prev.muted;
+    const nextMaster = patch.masterVolume !== undefined ? patch.masterVolume : prev.masterVolume;
+    this.audio.updateSettings(patch);
+    if (!nextMuted && nextMaster > 0.001) {
+      void this.audio.unlock();
+    }
+    this.reportState();
   }
 
   public async selectCharacter(presetOrUrl: import('../types/game').CharacterPreset | string): Promise<void> {
     await this.player.setCharacter(presetOrUrl);
+    this.cloudShadows?.attachToObject(this.scene);
     this.reportState();
   }
 
@@ -597,6 +697,77 @@ export class GameEngine {
     );
   }
 
+  private initPlayerContactShadow(): void {
+    const canvas = document.createElement('canvas');
+    canvas.width = 64;
+    canvas.height = 64;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      const grad = ctx.createRadialGradient(32, 32, 3, 32, 32, 30);
+      grad.addColorStop(0.0, 'rgba(4, 6, 10, 0.86)');
+      grad.addColorStop(0.38, 'rgba(4, 6, 10, 0.54)');
+      grad.addColorStop(0.72, 'rgba(4, 6, 10, 0.18)');
+      grad.addColorStop(1.0, 'rgba(4, 6, 10, 0.0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 64, 64);
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const geo = new THREE.PlaneGeometry(1.05, 1.05);
+    geo.rotateX(-Math.PI / 2);
+    const mat = new THREE.MeshBasicMaterial({
+      map: tex,
+      transparent: true,
+      opacity: 0.45,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.renderOrder = 3;
+    mesh.position.set(this.player.defaultSpawn.x, 0.045, this.player.defaultSpawn.z);
+    this.scene.add(mesh);
+    this.playerContactShadowTex = tex;
+    this.playerContactShadowMat = mat;
+    this.playerContactShadowMesh = mesh;
+  }
+
+  private updatePlayerContactShadow(solarElevationDeg: number): void {
+    if (!this.playerContactShadowMesh || !this.playerContactShadowMat) return;
+    if (this.vehicles.isDriving) {
+      this.playerContactShadowMesh.visible = false;
+      return;
+    }
+    this.playerContactShadowMesh.visible = true;
+    const p = this.player.getPosition();
+    const footY = p.y - 0.83;
+
+    // Project onto exact supporting terrain/step height below character via downward raycast
+    this.shadowRayOrigin.x = p.x;
+    this.shadowRayOrigin.y = p.y - 0.15;
+    this.shadowRayOrigin.z = p.z;
+    const hit = this.physics.castRay(
+      this.shadowRayOrigin,
+      this.shadowRayDir,
+      5.0,
+      true,
+      this.player.collider
+    );
+    const groundY = hit?.point ? hit.point.y : this.player.isGrounded ? footY : this.lastGroundedShadowY;
+    this.lastGroundedShadowY = groundY;
+
+    const airHeight = Math.max(0, footY - groundY);
+    const heightScale = 1.0 + Math.min(airHeight * 0.45, 0.4);
+    const heightFade = Math.max(0.15, 1.0 - airHeight * 0.85);
+    // Crisp contact grounding shadow under night/dusk architectural lights while staying subtle in sunlight
+    const nightBoost = THREE.MathUtils.clamp((6.0 - solarElevationDeg) / 14.0, 0, 1);
+    const baseOpacity = 0.26 + nightBoost * 0.56;
+    this.playerContactShadowMat.opacity = baseOpacity * heightFade;
+    this.playerContactShadowMesh.scale.set(heightScale, 1, heightScale);
+    this.playerContactShadowMesh.position.set(p.x, groundY + 0.046, p.z);
+  }
+
   private onResize(): void {
     if (!this.renderer || !this.cameraController) return;
     const width = window.innerWidth;
@@ -627,9 +798,18 @@ export class GameEngine {
 
     this.cameraController?.dispose();
     this.player?.dispose();
+    if (this.playerContactShadowMesh) {
+      this.playerContactShadowMesh.geometry.dispose();
+      this.playerContactShadowMesh.removeFromParent();
+      this.playerContactShadowMesh = null;
+    }
+    this.playerContactShadowMat?.dispose();
+    this.playerContactShadowTex?.dispose();
     this.vehicles?.dispose();
     this.campus?.dispose();
     this.livingSky?.dispose();
+    this.cloudShadows?.dispose();
+    this.audio?.dispose();
     this.birds?.dispose();
     this.physics?.dispose();
     this.renderer?.dispose();

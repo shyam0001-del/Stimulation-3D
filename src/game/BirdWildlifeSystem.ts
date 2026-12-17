@@ -1634,6 +1634,10 @@ export class BirdWildlifeSystem {
     }));
   }
 
+  public getHeroTreePositions(): { x: number; z: number }[] {
+    return this.heroTrees.map((t) => ({ x: t.x, z: t.z }));
+  }
+
   public getAllBirdStates(): {
     name: string;
     species: 'pigeon' | 'eagle';

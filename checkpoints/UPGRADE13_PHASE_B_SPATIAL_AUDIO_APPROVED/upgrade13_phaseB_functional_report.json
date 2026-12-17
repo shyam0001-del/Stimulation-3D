@@ -1,0 +1,208 @@
+{
+  "preGestureAudio": {
+    "isUnlocked": false,
+    "isLoaded": true,
+    "enabled": true,
+    "muted": false,
+    "audioContextState": "suspended",
+    "audioContextCount": 1,
+    "audioListenerCount": 1,
+    "decodedBufferCount": 10,
+    "decodedMemoryMb": 16,
+    "activeLoopSources": 0,
+    "activeBirdVoices": 0,
+    "activeLeafEmitters": 0,
+    "activeTotalSources": 0,
+    "avgUpdateCpuMs": 0,
+    "currentZone": "Main Entrance Gate & Bus Bay",
+    "dayWeight": 1,
+    "nightWeight": 0,
+    "lastBirdCallInfo": "none"
+  },
+  "unlockedTelemetry": {
+    "isUnlocked": true,
+    "isLoaded": true,
+    "enabled": true,
+    "muted": false,
+    "audioContextState": "running",
+    "audioContextCount": 1,
+    "audioListenerCount": 1,
+    "decodedBufferCount": 10,
+    "decodedMemoryMb": 16,
+    "activeLoopSources": 5,
+    "activeBirdVoices": 0,
+    "activeLeafEmitters": 2,
+    "activeTotalSources": 7,
+    "avgUpdateCpuMs": 0.0507,
+    "currentZone": "Main Entrance Gate & Bus Bay",
+    "dayWeight": 0,
+    "nightWeight": 1,
+    "lastBirdCallInfo": "none"
+  },
+  "allNineSync": {
+    "perPigeon": {
+      "CVR_Pigeon_01": {
+        "frames": 120,
+        "minBoxFeetY": 6.308875492133373,
+        "maxBoxFeetY": 6.310312551675686,
+        "maxTargetErrM": 0,
+        "spot": "West Entrance Avenue",
+        "baseFeetDelta": -0.0317
+      },
+      "CVR_Pigeon_02": {
+        "frames": 120,
+        "minBoxFeetY": 5.338366492675427,
+        "maxBoxFeetY": 5.339297154722807,
+        "maxTargetErrM": 0,
+        "spot": "East Entrance / Bus Bay Corner",
+        "baseFeetDelta": 0.0001
+      },
+      "CVR_Pigeon_03": {
+        "frames": 120,
+        "minBoxFeetY": 5.962944234226807,
+        "maxBoxFeetY": 5.963985273682677,
+        "maxTargetErrM": 0,
+        "spot": "12M Avenue Divider",
+        "baseFeetDelta": -0.0336
+      },
+      "CVR_Pigeon_04": {
+        "frames": 120,
+        "minBoxFeetY": 4.33513459149356,
+        "maxBoxFeetY": 4.335845260798953,
+        "maxTargetErrM": 0,
+        "spot": "Inner Avenue Divider",
+        "baseFeetDelta": -0.0321
+      },
+      "CVR_Pigeon_05": {
+        "frames": 120,
+        "minBoxFeetY": 6.2807836431373225,
+        "maxBoxFeetY": 6.281556430267672,
+        "maxTargetErrM": 0,
+        "spot": "CVR Park Perimeter",
+        "baseFeetDelta": -0.0006
+      },
+      "CVR_Pigeon_06": {
+        "frames": 120,
+        "minBoxFeetY": 5.962085934748179,
+        "maxBoxFeetY": 5.963428701306718,
+        "maxTargetErrM": 0,
+        "spot": "CVR Park Entrance",
+        "baseFeetDelta": -0.0342
+      },
+      "CVR_Pigeon_07": {
+        "frames": 120,
+        "minBoxFeetY": 5.446849850802993,
+        "maxBoxFeetY": 5.449778369494065,
+        "maxTargetErrM": 0,
+        "spot": "Main Block Portico Tree",
+        "baseFeetDelta": -0.0328
+      },
+      "CVR_Pigeon_08": {
+        "frames": 120,
+        "minBoxFeetY": 6.534941827358606,
+        "maxBoxFeetY": 6.535566544091817,
+        "maxTargetErrM": 0,
+        "spot": "Roundabout Island Tree",
+        "baseFeetDelta": -0.0331
+      },
+      "CVR_Pigeon_09": {
+        "frames": 120,
+        "minBoxFeetY": 4.289343624504537,
+        "maxBoxFeetY": 4.289732595876211,
+        "maxTargetErrM": 0,
+        "spot": "Bus Bay Avenue Tree",
+        "baseFeetDelta": -0.0346
+      }
+    },
+    "sawTakeoff": 9,
+    "shadowsEnabled": true
+  },
+  "audioChecks": {
+    "activeRms": {
+      "rms": 0.00375,
+      "left": 0.00424,
+      "right": 0.00368
+    },
+    "mutedRms": {
+      "rms": 0,
+      "left": 0,
+      "right": 0
+    },
+    "savedPrefsRaw": "{\"masterVolume\":0.65,\"environmentalVolume\":0.58,\"birdVolume\":0.72,\"windVolume\":0.64,\"muted\":false}",
+    "spatialCheck": {
+      "nearMeter": {
+        "rms": 0.13276,
+        "left": 0.19633,
+        "right": 0.14668
+      },
+      "rotA": {
+        "rms": 0.17872,
+        "left": 0.17497,
+        "right": 0.21212
+      },
+      "farMeter": {
+        "rms": 0.00271,
+        "left": 0.00396,
+        "right": 0.00254
+      }
+    }
+  },
+  "leakCheck": {
+    "leakStart": {
+      "isUnlocked": true,
+      "isLoaded": true,
+      "enabled": true,
+      "muted": false,
+      "audioContextState": "running",
+      "audioContextCount": 1,
+      "audioListenerCount": 1,
+      "decodedBufferCount": 10,
+      "decodedMemoryMb": 16,
+      "activeLoopSources": 5,
+      "activeBirdVoices": 1,
+      "activeLeafEmitters": 0,
+      "activeTotalSources": 6,
+      "avgUpdateCpuMs": 0.0279,
+      "currentZone": "Main Entrance Gate & Bus Bay",
+      "dayWeight": 1,
+      "nightWeight": 0,
+      "lastBirdCallInfo": "CVR_Pigeon_01 (TAKING_OFF) -> pigeon_coo_1 [verified]"
+    },
+    "leakEnd": {
+      "isUnlocked": true,
+      "isLoaded": true,
+      "enabled": true,
+      "muted": false,
+      "audioContextState": "running",
+      "audioContextCount": 1,
+      "audioListenerCount": 1,
+      "decodedBufferCount": 10,
+      "decodedMemoryMb": 16,
+      "activeLoopSources": 5,
+      "activeBirdVoices": 0,
+      "activeLeafEmitters": 0,
+      "activeTotalSources": 5,
+      "avgUpdateCpuMs": 0.028,
+      "currentZone": "Main Entrance Gate & Bus Bay",
+      "dayWeight": 0,
+      "nightWeight": 1,
+      "lastBirdCallInfo": "CVR_Pigeon_01 (TAKING_OFF) -> pigeon_coo_1 [verified]"
+    }
+  },
+  "videos": [
+    {
+      "file": "upgrade13_phaseB_day_spatial_tour.webm",
+      "bytes": 11313423,
+      "decodedAudioDur": 11.28,
+      "decodedRms": 0.03871,
+      "decodedPeak": 0.3057
+    },
+    {
+      "file": "upgrade13_phaseB_sunset_night_controls.webm",
+      "bytes": 5243955,
+      "decodedAudioDur": 12.18,
+      "decodedRms": 0.00561,
+      "decodedPeak": 0.0564
+    }
+  ]
+}

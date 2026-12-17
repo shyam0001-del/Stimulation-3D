@@ -106,6 +106,28 @@ export interface GameState {
     moonElevationDeg: number;
     moonAzimuthDeg: number;
   };
+  audio?: AudioSettingsState;
+  cloudShadow?: CloudShadowDiagnosticState;
+}
+
+export interface CloudShadowDiagnosticState {
+  enabled: boolean;
+  strength: number;
+  cloudCoverage: number;
+  debugVisualization: boolean;
+  windDirX: number;
+  windDirZ: number;
+  cloudSpeed: number;
+}
+
+export interface AudioSettingsState {
+  masterVolume: number;
+  environmentalVolume: number;
+  birdVolume: number;
+  windVolume: number;
+  muted: boolean;
+  isUnlocked: boolean;
+  isLoaded: boolean;
 }
 
 export interface LandmarkLocation {
