@@ -7,6 +7,15 @@ import helvetikerBoldFont from '../assets/fonts/helvetiker_bold.typeface.json';
 import { PhysicsWorld } from './PhysicsWorld';
 import { EnvironmentalWind } from './EnvironmentalWind';
 import { CampusZone } from '../types/game';
+import { buildWalkableMainBlock } from './MainBlockBuilder';
+import { buildMainBlockAuthenticFrontage } from './MainBlockFrontageBuilder';
+import { buildWalkableCentralLibrary } from './CentralLibraryBuilder';
+import { buildLibraryExpandedFrontage, getLibraryGardenTreeConfigs } from './LibraryFrontageBuilder';
+import {
+  buildCSEWalkwayAndCellar,
+  CSE_PHASE_A_LAYOUT,
+  getCSEWalkwayTreeConfigs,
+} from './CSEWalkwayCellarBuilder';
 
 export class CVRCampusMap {
   public group: THREE.Group;
@@ -70,6 +79,17 @@ export class CVRCampusMap {
   private lightPoolMat?: THREE.MeshBasicMaterial;
   private dynamicNightLights: { light: THREE.PointLight | THREE.SpotLight; maxIntensity: number }[] = [];
   private signEmissiveMats: { mat: THREE.MeshStandardMaterial; scale: number }[] = [];
+  private mainBlockInteriorGroup?: THREE.Group;
+  private libraryInteriorGroup?: THREE.Group;
+  private cseProximityLights: {
+    light: THREE.PointLight;
+    baseIntensity: number;
+    minX: number;
+    maxX: number;
+    minZ: number;
+    maxZ: number;
+    cellarOnly: boolean;
+  }[] = [];
 
   // Materials dictionary
   private materials!: {
@@ -1330,6 +1350,27 @@ export class CVRCampusMap {
     castShadow?: boolean
   ): void {
     const geo = new THREE.BoxGeometry(w, h, d);
+    if (mat === this.materials.curbStripe) {
+      // Align BoxGeometry stripes transversely along the curb's major horizontal axis on ALL faces (+Y top included)
+      // Prevents 16 lengthwise yellow lines across narrow 0.45m N-S curb tops and keeps end caps single-tone.
+      const uvAttr = geo.attributes.uv as THREE.BufferAttribute;
+      const normAttr = geo.attributes.normal as THREE.BufferAttribute;
+      const isNS = d >= w;
+      for (let i = 0; i < uvAttr.count; i++) {
+        const nx = Math.abs(normAttr.getX(i));
+        const ny = Math.abs(normAttr.getY(i));
+        const nz = Math.abs(normAttr.getZ(i));
+        const u = uvAttr.getX(i);
+        const v = uvAttr.getY(i);
+        if (isNS) {
+          if (ny > 0.5) uvAttr.setXY(i, v, u);
+          else if (nz > 0.5) uvAttr.setXY(i, u * 0.02, v);
+        } else {
+          if (nx > 0.5) uvAttr.setXY(i, u * 0.02, v);
+        }
+      }
+      uvAttr.needsUpdate = true;
+    }
     this.batchObj.position.set(x, y, z);
     this.batchObj.rotation.set(rotX, rotY, rotZ);
     this.batchObj.scale.set(1, 1, 1);
@@ -1606,17 +1647,26 @@ export class CVRCampusMap {
   // --- 1. Base Terrain & Official CAD Road Network (420m x 420m) ---
 
   private buildTerrainAndRoads(): void {
-    // 420m x 420m Main Campus Base
-    const groundGeo = new THREE.PlaneGeometry(420, 420);
-    this.disposables.push(groundGeo);
-    const groundMesh = new THREE.Mesh(groundGeo, this.materials.grass);
-    groundMesh.rotation.x = -Math.PI / 2;
-    groundMesh.position.set(0, 0, 0);
-    groundMesh.receiveShadow = true;
-    this.group.add(groundMesh);
-
-    // Static physics ground collider (covers 420m at y = -0.5)
-    this.physics.createStaticBox(0, -0.5, 0, 420, 1.0, 420);
+    // 420m x 420m Main Campus Base partitioned cleanly around the localized CSE Cellar Excavation
+    const L = CSE_PHASE_A_LAYOUT;
+    const emitGroundStrip = (minX: number, maxX: number, minZ: number, maxZ: number) => {
+      const w = maxX - minX;
+      const d = maxZ - minZ;
+      const cx = (minX + maxX) * 0.5;
+      const cz = (minZ + maxZ) * 0.5;
+      const geo = new THREE.PlaneGeometry(w, d);
+      this.disposables.push(geo);
+      const mesh = new THREE.Mesh(geo, this.materials.grass);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.position.set(cx, 0, cz);
+      mesh.receiveShadow = true;
+      this.group.add(mesh);
+      this.physics.createStaticBox(cx, -0.5, cz, w, 1.0, d);
+    };
+    emitGroundStrip(-210, L.excMinX, -210, 210);
+    emitGroundStrip(L.excMaxX, 210, -210, 210);
+    emitGroundStrip(L.excMinX, L.excMaxX, -210, L.excMinZ);
+    emitGroundStrip(L.excMinX, L.excMaxX, L.excMaxZ, 210);
 
     // North Approach Highway (z = -193.0, width 14m, length 420m, runs E-W: z in [-200.0, -186.0])
     this.createRoad(0, -193.0, 14.0, 420.0, Math.PI / 2, this.materials.highwayAsphalt);
@@ -1693,7 +1743,9 @@ export class CVRCampusMap {
     // RIGHT JUNCTION: PG Block Access Road (z = -110.0, width 9m, runs West from x = 18.8 to -85.0, length 103.8m, center x = -33.1)
     this.createRoad(-33.1, -110.0, 9.0, 103.8, Math.PI / 2, this.materials.asphalt, false);
     this.addBox(-33.1, 0.17, -114.7, 103.8, 0.35, 0.45, this.materials.curbStripe, 0);
-    this.addBox(-33.1, 0.17, -105.3, 103.8, 0.35, 0.45, this.materials.curbStripe, 0);
+    // Split south curb at x = 12.2..16.0 for direct PG Block Road entry into North Concrete Forecourt + frame NE planter (16.0..18.58)
+    this.addBox(-36.4, 0.17, -105.3, 97.2, 0.35, 0.45, this.materials.curbStripe, 0);
+    this.addBox(17.29, 0.17, -105.3, 2.58, 0.35, 0.45, this.materials.curbStripe, 0);
 
     // ROUNDABOUT MEDIAN ISLAND IN INNER JUNCTION (Center: x = 25.0, z = -110.0, radius 3.2m)
     // Curved/faceted black-yellow striped circular curb
@@ -1774,8 +1826,12 @@ export class CVRCampusMap {
     // East Paved Path (width 4.95m, center x = 28.5, z = -105.0 to -40.0)
     this.createRoad(28.5, -72.5, 4.95, 65.0, 0, this.materials.avenueConcrete, false);
 
-    // Outer Yellow-Black Striped Curbs along continuing roads
-    this.addBox(18.8, 0.17, -72.5, 0.45, 0.35, 65.0, this.materials.curbStripe, 0);
+    // Outer Yellow-Black Striped Curbs along continuing roads with exact pedestrian/vehicle curb breaks:
+    // North planter span (-105.0..-92.0) | Opening #1 (-92.0..-89.4) | North crescent (-89.4..-69.5) |
+    // Flag Dais Crosswalk Opening #2 (-69.5..-66.5) | South crescent (-66.5..-45.0) | South Apron & Cross-Road #7 Open (-45.0..-33.5)
+    this.addBox(18.8, 0.17, -98.5, 0.45, 0.35, 13.0, this.materials.curbStripe, 0);
+    this.addBox(18.8, 0.17, -79.45, 0.45, 0.35, 19.9, this.materials.curbStripe, 0);
+    this.addBox(18.8, 0.17, -55.75, 0.45, 0.35, 21.5, this.materials.curbStripe, 0);
     this.addBox(31.2, 0.17, -72.5, 0.45, 0.35, 65.0, this.materials.curbStripe, 0);
 
     // Central Narrow Landscaped Divider along continuing roads (z = -105.0 to -40.0, length 65.0m, center z = -72.5)
@@ -1788,9 +1844,9 @@ export class CVRCampusMap {
       this.instancedShrubs.push({ x: 25.0, y: 0.35, z: mz, scale: 1.0, matType: 'shrub' });
     }
 
-    // Direct Paved Walkway & Crosswalk into Main Building East Portico (Facing avenue at x = 18.8, z = -75.0)
-    this.createRoad(16.5, -75.0, 4.6, 12.0, Math.PI / 2, this.materials.avenueConcrete, false);
-    this.buildZebraCrosswalk(25.0, -75.0, 11.5, 4.0); // Crossing parallel roads into Main Building Portico
+    // Crosswalk across continuing parallel roads linking CVR Park & Avenue to Flag-Hoisting Area & Main Block Portico
+    this.buildZebraCrosswalk(25.0, -68.0, 11.5, 4.0);
+    this.createRoad(19.1, -68.0, 2.0, 1.4, Math.PI / 2, this.materials.avenueConcrete, false);
 
     // West Parkway Lawn (between Avenue West curb x = 18.8 and Bus Driveway East curb x = 0.4: width 18.4m, center x = 9.6, z = -172 to -115)
     this.addBox(9.6, 0.02, -143.5, 18.4, 0.04, 57.0, this.materials.grassLawn, 0, false);
@@ -1804,34 +1860,47 @@ export class CVRCampusMap {
 
     // 1g. South Campus Core Avenue (z = -40 to 115, length 155m, center z = 37.5)
     this.createRoad(25, 37.5, 12, 155, 0, this.materials.asphalt, true);
-    this.addBox(18.8, 0.17, 37.5, 0.45, 0.35, 155, this.materials.curbStripe, 0);
-    this.addBox(31.2, 0.17, 37.5, 0.45, 0.35, 155, this.materials.curbStripe, 0);
+    // West Curb x=18.8: clears Cross-Road #7 (z<=-33.5) and localized 5.5m Library Entrance Opening (z=-25.75..-20.25)
+    this.addBox(18.8, 0.17, -29.625, 0.45, 0.35, 7.75, this.materials.curbStripe, 0);
+    this.addBox(18.8, 0.17, 47.375, 0.45, 0.35, 135.25, this.materials.curbStripe, 0);
+    // East Curb x=31.2: frames outer North landscaped strip (z=-40.0..-37.75), leaving 11.5m CSE Pedestrian Plaza completely open (-37.75..-26.25)
+    this.addBox(31.2, 0.17, -38.875, 0.45, 0.35, 2.25, this.materials.curbStripe, 0);
+    this.addBox(31.2, 0.17, 44.375, 0.45, 0.35, 141.25, this.materials.curbStripe, 0);
 
     // 3. East Perimeter Road (x = 132, width 12m, runs South from z = -138 to -38, length 100m)
     this.createRoad(132, -88, 12, 100, 0);
 
-    // 5. West Academic Divider Road (x = -38, width 12m, runs from z = -110 to 115, length 225m)
-    this.createRoad(-38, 2.5, 12, 225, 0);
+    // 5. West Academic Divider Road (12m wide preserved):
+    //    North segment (z = -110 to -38) stays locked between PG Block & Main Block at x = -38;
+    //    South segment (z = -38 to 115) shifts -14.0m West to x = -52 (-58..-46) for Option C Library expansion.
+    this.createRoad(-38, -74.0, 12, 72.0, 0);
+    this.createRoad(-52, 38.5, 12, 153.0, 0);
 
-    // 6. PG / First Year West Service Road (x = -92, width 7.6m, runs from z = -110 to 35, length 145m)
-    this.createRoad(-92, -37.5, 7.6, 145, 0);
+    // 6. PG / First Year West Service Road (7.6m wide preserved):
+    //    North segment (z = -110 to -38) stays at x = -92; South segment (z = -38 to 35) shifts -14.0m to x = -106.
+    this.createRoad(-92, -74.0, 7.6, 72.0, 0);
+    this.createRoad(-106, -1.5, 7.6, 73.0, 0);
 
-    // 7. Main / PG South Cross-Road (z = -38, width 9m, runs from x = -92 across x = 25 to 132, length 224m)
-    this.createRoad(20, -38, 9, 224, Math.PI / 2);
+    // 7. Main / PG South Cross-Road (z = -38, width 9m):
+    //    West section ONLY (x = -110.0..18.8, length 128.8m); East section between CVR Park and CSE Block is pedestrianized.
+    this.createRoad(-45.6, -38, 9, 128.8, Math.PI / 2);
 
-    // 8. Library / CSE South Cross-Road (z = -8, width 6m, runs from x = -92 to 132, length 224m)
-    this.createRoad(20, -8, 6, 224, Math.PI / 2);
+    // 8. Library / CSE South Cross-Road (width 6m):
+    //    West side (x = -110..18.8) stays locked at z = -8 beside Library & Student Service Block;
+    //    East side (x = 31.2..132.0) shifts +7.0m South to z = -1.0 (-4..+2) to accommodate relocated CSE Block.
+    this.createRoad(-45.6, -8, 6, 128.8, Math.PI / 2);
+    this.createRoad(81.6, -1, 6, 100.8, Math.PI / 2);
 
-    // 9. Student Service / Sports Cross-Road (z = 22, width 6m, runs from x = -38 to 125, length 163m)
-    this.createRoad(43.5, 22, 6, 163, Math.PI / 2);
+    // 9. Student Service / Sports Cross-Road (z = 22, width 6m, extended West to x = -58..125, length 183m)
+    this.createRoad(33.5, 22, 6, 183, Math.PI / 2);
 
-    // 10. South-West Hostel Road (width 6m, connects x: -92, z: -38 to Boy's Hostel x: -155, z: 115)
-    this.createRoad(-115, 0, 6, 80, -Math.PI / 6);
-    this.createRoad(-140, 75, 6, 90, -Math.PI / 8);
+    // 10. South-West Hostel Road (width 6m, connects relocated x: -106, z: -38 cleanly to (-123, 34) & Boy's Hostel x: -155, z: 115)
+    this.createRoad(-114.5, -2.0, 6, 74.0, 0.2318);
+    this.createRoad(-140, 75, 6, 90, Math.PI / 8);
 
     // Zebra Crosswalks at key pedestrian crossings
     this.buildZebraCrosswalk(25, -154, 11.5, 4.0); // Inside Main Gate
-    this.buildZebraCrosswalk(25, -38, 11.5, 4.0);  // CSE & Library Crossing
+    this.buildZebraCrosswalk(25, -35.5, 11.5, 4.0); // CSE Pedestrian Plaza & Library Crossing
     this.buildZebraCrosswalk(-38, -75, 11.5, 4.0); // Main Block & PG Divider Crossing
   }
 
@@ -2534,11 +2603,11 @@ export class CVRCampusMap {
     this.build12MSpineTrees();
 
     // Floating Glowing 3D Waypoint Chevron pointing to Main Building East Portico
-    this.buildWaypointChevron(25, 4.2, -75);
+    this.buildWaypointChevron(25, 4.2, -68);
   }
 
   private build12MSpineTrees(): void {
-    const upgradeTreeConfigs: { x: number; z: number; variant: 1 | 2; scale: number; rotationY: number }[] = [
+    const upgradeTreeConfigs: { x: number; y?: number; z: number; variant: 1 | 2; scale: number; rotationY: number }[] = [
       // --- Grand Entrance Gate Backdrop Canopy (Lush dense mature trees directly behind lintel beam) ---
       // These tall canopy trees rise up directly behind the gate (z = -170 to -158) to form the signature
       // rich dark-green leafy backdrop framing the 3D lettering and silhouetting the entrance portal
@@ -2585,15 +2654,14 @@ export class CVRCampusMap {
       { x: 17.0, z: -128.0, variant: 1, scale: 1.07, rotationY: 1.80 },
       { x: 17.0, z: -120.0, variant: 1, scale: 1.05, rotationY: 4.00 },
 
-      // West Flank Roadside Trees: Along Main Block Portico Concourse (x = 17.4, z = -100 to -46, 8 trees)
-      { x: 17.4, z: -100.0, variant: 1, scale: 1.05, rotationY: 2.40 },
-      { x: 17.4, z:  -92.0, variant: 1, scale: 1.06, rotationY: 4.60 },
-      { x: 17.4, z:  -84.0, variant: 2, scale: 0.99, rotationY: 0.90 },
-      { x: 17.4, z:  -76.0, variant: 1, scale: 1.05, rotationY: 3.10 },
-      { x: 17.4, z:  -68.0, variant: 1, scale: 1.07, rotationY: 5.30 },
-      { x: 17.4, z:  -60.0, variant: 2, scale: 1.00, rotationY: 1.50 },
-      { x: 17.4, z:  -52.0, variant: 1, scale: 1.06, rotationY: 3.70 },
-      { x: 17.4, z:  -46.0, variant: 1, scale: 1.04, rotationY: 5.90 },
+      // West Flank Roadside Trees: Framed inside NE Planter Strip & Crescent Flag Garden
+      // (Preserves perched pigeon tree at x=17.4, z=-84.0; keeps pedestrian openings & curbs completely clear)
+      { x: 17.8, z: -99.0, variant: 2, scale: 1.18, rotationY: 2.40 },
+      { x: 17.4, z: -93.4, variant: 2, scale: 1.22, rotationY: 4.10 },
+      { x: 17.4, z: -84.0, variant: 2, scale: 0.99, rotationY: 0.90 },
+      { x: 17.3, z: -59.5, variant: 2, scale: 1.22, rotationY: 2.80 },
+      { x: 17.3, z: -54.0, variant: 2, scale: 1.18, rotationY: 1.50 },
+      { x: 17.4, z: -49.5, variant: 1, scale: 1.14, rotationY: 3.70 },
 
       // East Flank Roadside Trees: North of Bus Bay Turn (x = 32.6, z = -154, -148, 2 trees)
       { x: 32.6, z: -154.0, variant: 1, scale: 1.06, rotationY: 4.20 },
@@ -2612,6 +2680,12 @@ export class CVRCampusMap {
       { x: 32.6, z:  -60.0, variant: 2, scale: 1.00, rotationY: 0.30 },
       { x: 32.6, z:  -52.0, variant: 1, scale: 1.06, rotationY: 2.50 },
       { x: 32.6, z:  -46.0, variant: 1, scale: 1.04, rotationY: 4.70 },
+
+      // Spacious Library Left & Right Garden Mature Trees (hero circular-seating tree + garden canopy)
+      ...getLibraryGardenTreeConfigs(),
+
+      // CSE Block Tree-Lined Pedestrian Walkway (mature realistic trees lining both sides)
+      ...getCSEWalkwayTreeConfigs(),
     ];
 
     // Build procedural and realistic trees
@@ -2748,14 +2822,14 @@ export class CVRCampusMap {
    * Features GPU wind movement with shared uniforms and stationary trunks/roots.
    */
   private buildRealisticUpgradeTrees(
-    configs: { x: number; z: number; variant: 1 | 2; scale: number; rotationY: number }[]
+    configs: { x: number; y?: number; z: number; variant: 1 | 2; scale: number; rotationY: number }[]
   ): void {
     const v1Configs = configs.filter((c) => c.variant === 1);
     const v2Configs = configs.filter((c) => c.variant === 2);
 
     // Static physics cylinder colliders for all tree trunks
     configs.forEach((cfg) => {
-      this.physics.createStaticCylinder(cfg.x, 1.6 * cfg.scale, cfg.z, 3.2 * cfg.scale, 0.25 * cfg.scale);
+      this.physics.createStaticCylinder(cfg.x, (cfg.y ?? 0) + 1.6 * cfg.scale, cfg.z, 3.2 * cfg.scale, 0.25 * cfg.scale);
     });
 
     const setupVariant = (url: string, variantConfigs: typeof configs, variantId: number) => {
@@ -2808,7 +2882,7 @@ export class CVRCampusMap {
 
           const dummy = new THREE.Object3D();
           variantConfigs.forEach((cfg, idx) => {
-            dummy.position.set(cfg.x, 0, cfg.z);
+            dummy.position.set(cfg.x, cfg.y ?? 0, cfg.z);
             dummy.scale.set(cfg.scale, cfg.scale, cfg.scale);
             dummy.rotation.set(0, cfg.rotationY, 0);
             dummy.updateMatrix();
@@ -2834,8 +2908,14 @@ export class CVRCampusMap {
   private buildRemainingProceduralTrees(): void {
     const treePositions: { x: number; z: number; tiltX: number; scale: number }[] = [];
     for (let z = -32; z <= 100; z += 12) {
-      treePositions.push({ x: 17.5, z, tiltX: 0.1, scale: 1.05 + Math.random() * 0.2 });
-      treePositions.push({ x: 32.5, z, tiltX: -0.1, scale: 1.05 + Math.random() * 0.2 });
+      // Skip West roadside slots at z=-32 & z=-20 so the Library gardens use natural realistic trees only,
+      // and skip East roadside slots z <= -16 at x=32.5 so the CSE walkway entrance & facade remain unobstructed.
+      if (z > -10) {
+        treePositions.push({ x: 17.5, z, tiltX: 0.1, scale: 1.05 + Math.random() * 0.2 });
+      }
+      if (z > -16) {
+        treePositions.push({ x: 32.5, z, tiltX: -0.1, scale: 1.05 + Math.random() * 0.2 });
+      }
     }
 
     const trunkGeo = new THREE.CylinderGeometry(0.2, 0.35, 3.8, 6);
@@ -3041,65 +3121,37 @@ export class CVRCampusMap {
     this.physics.createStaticBox(x, towerH / 2, z, baseW, towerH, baseW);
   }
 
-  // --- 6. Main Building (x = -12, z = -75, 44m x 56m) with Walkable East Portico ---
+  // --- 6. Main Building (x = -12, z = -75, G+4 Walkable Architecture & Option A East Portico) ---
 
   private buildMainBuildingWithWalkablePortico(): void {
-    const bx = -12;
-    const bz = -75;
-    const bHeight = 16.0; // 4-story building
-
-    // C-Shaped Courtyard Wings
-    // West Back Wing
-    this.addBox(bx - 17, bHeight / 2, bz, 10, bHeight, 56, this.materials.mainBlockBeige);
-    // North Wing
-    this.addBox(bx + 4, bHeight / 2, bz - 22, 32, bHeight, 12, this.materials.mainBlockBeige);
-    // South Wing
-    this.addBox(bx + 4, bHeight / 2, bz + 22, 32, bHeight, 12, this.materials.mainBlockBeige);
-
-    // Central Courtyard Open Floor (walkable ground foyer)
-    this.addBox(bx + 3, 0.08, bz, 28, 0.15, 30, this.materials.concrete, 0, false);
-
-    // Roof Parapet with 3D Signboard: "CVR COLLEGE OF ENGINEERING"
-    this.addBox(bx + 4, bHeight + 0.6, bz - 22, 33, 1.2, 13, this.materials.academicCornice);
-    this.addBox(bx + 4, bHeight + 0.6, bz + 22, 33, 1.2, 13, this.materials.academicCornice);
-
-    // --- GRAND DOUBLE-HEIGHT OVERHANGING EAST PORTICO (x = 10 to 18, z = -85 to -65) ---
-    // Facing East (+X directly onto the 12M Spine Avenue at x = 25)
-    // 1. Overhanging Upper Canopy (y = 7.5m to 9.2m)
-    this.addBox(14.0, 8.35, bz, 8.0, 1.7, 20.0, this.materials.mainBlockBeige);
-    this.addBox(14.0, 9.35, bz, 8.4, 0.35, 20.4, this.materials.academicCornice);
-
-    // 2. Dark Polished Brown-Granite Pillars supporting the portico
-    const pillarX = [10.5, 17.5];
-    const pillarZ = [-83, -77, -73, -67];
-    pillarX.forEach((px) => {
-      pillarZ.forEach((pz) => {
-        this.addBox(px, 3.75, pz, 1.1, 7.5, 1.1, this.materials.granitePillar);
-      });
+    const { interiorGroup } = buildWalkableMainBlock({
+      physics: this.physics,
+      group: this.group,
+      materials: this.materials,
+      enqueueStatic: (geo, mat, castShadow, receiveShadow, matrix) =>
+        this.enqueueStaticGeometry(geo, mat, castShadow, receiveShadow, matrix),
+      mainBlockSignTex: this.mainBlockSignTex,
+      roofSignTex: this.roofSignTex,
+      createSignMaterial: (tex, transparent, emissiveScale) =>
+        this.createCampusSignMaterial(tex, transparent, emissiveScale),
+      signEmissiveMats: this.signEmissiveMats,
+      dynamicNightLights: this.dynamicNightLights,
+      disposables: this.disposables,
     });
+    this.mainBlockInteriorGroup = interiorGroup;
 
-    // 3. Royal Blue "MAIN BLOCK" Signboard on East Fascia of Portico Canopy
-    const signMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(12.5, 1.4),
-      this.createCampusSignMaterial(this.mainBlockSignTex, false, 0.24)
-    );
-    signMesh.rotation.y = Math.PI / 2; // Face East (+X)
-    signMesh.position.set(18.22, 8.35, bz);
-    this.group.add(signMesh);
-
-    // 4. Roofline Lettering "CVR COLLEGE OF ENGINEERING"
-    const roofSignMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(24.0, 1.8),
-      this.createCampusSignMaterial(this.roofSignTex, true, 0.26)
-    );
-    roofSignMesh.rotation.y = Math.PI / 2; // Face East (+X)
-    roofSignMesh.position.set(bx + 19.5, bHeight + 1.2, bz);
-    this.group.add(roofSignMesh);
-
-    // 5. Walkable Lobby Entrance Steps & Foyer Floor
-    this.addBox(14.0, 0.25, bz, 8.0, 0.5, 20.0, this.materials.concrete, 0, false);
-    // Dark-tinted recessed glass foyer wall
-    this.addBox(9.8, 3.75, bz, 0.2, 7.5, 18.0, this.materials.windowGlass, 0, false);
+    // Authentic curved concrete approach, interlocking pavers, curved garden, flag-hoisting platform & palms
+    buildMainBlockAuthenticFrontage({
+      physics: this.physics,
+      wind: this.wind,
+      group: this.group,
+      materials: this.materials,
+      enqueueStatic: (geo, mat, castShadow, receiveShadow, matrix) =>
+        this.enqueueStaticGeometry(geo, mat, castShadow, receiveShadow, matrix),
+      patchVegetationWindShader: (shader, minY, maxY, ampScale) =>
+        this.patchSimpleVegetationWindShader(shader, minY, maxY, ampScale),
+      disposables: this.disposables,
+    });
   }
 
   // --- 7. West Academic Blocks: PG Block & First Year Block ---
@@ -3124,10 +3176,10 @@ export class CVRCampusMap {
       this.addBox(-43.85, f * 4.0, -75, 0.1, 1.6, 44.0, this.materials.windowGlass, 0, false);
     }
 
-    // B. First Year Block (x = -65, z = -10, footprint 42m x 46m)
-    // 4-Story Freshman Engineering Academic Complex South of PG Block across 9m road (z = -38)
-    this.addBox(-65, 8.0, -10, 42, 16.0, 46, this.materials.academicWall);
-    this.addBox(-65, 16.4, -10, 43, 0.8, 47, this.materials.academicCornice);
+    // B. First Year Block (Relocated -14.0m West to x = -79 [-100..-58], z = -10, footprint 42m x 46m)
+    // 4-Story Freshman Engineering Academic Complex West of relocated Divider Road (x = -52)
+    this.addBox(-79, 8.0, -10, 42, 16.0, 46, this.materials.academicWall);
+    this.addBox(-79, 16.4, -10, 43, 0.8, 47, this.materials.academicCornice);
 
     // First Year Block Blue Signboard
     const fySignMesh = new THREE.Mesh(
@@ -3135,33 +3187,45 @@ export class CVRCampusMap {
       this.createCampusSignMaterial(this.firstYearSignTex, false, 0.24)
     );
     fySignMesh.rotation.y = Math.PI / 2;
-    fySignMesh.position.set(-43.8, 12.0, -10);
+    fySignMesh.position.set(-57.8, 12.0, -10);
     this.group.add(fySignMesh);
 
     for (let f = 1; f <= 3; f++) {
-      this.addBox(-43.85, f * 4.0, -10, 0.1, 1.6, 36.0, this.materials.windowGlass, 0, false);
+      this.addBox(-57.85, f * 4.0, -10, 0.1, 1.6, 36.0, this.materials.windowGlass, 0, false);
     }
   }
 
   // --- 8. Central Library & Student Service Block ---
 
   private buildSouthAcademicAndStudentService(): void {
-    // A. Central Library (x = -12, z = -23, footprint 42m x 22m)
-    // 3-Story Library Block South of Main Building across 9m road (z = -38)
-    this.addBox(-12, 6.0, -23, 42, 12.0, 22, this.materials.academicWall);
-    this.addBox(-12, 12.4, -23, 43, 0.8, 23, this.materials.academicCornice);
+    // A. Authentic Walkable G+2 Central Library (Relocated -12.0m to x = -43.8..-3.0, z = -33.4..-12.0)
+    const { interiorGroup } = buildWalkableCentralLibrary({
+      physics: this.physics,
+      group: this.group,
+      materials: this.materials,
+      enqueueStatic: (geo, mat, castShadow, receiveShadow, matrix) =>
+        this.enqueueStaticGeometry(geo, mat, castShadow, receiveShadow, matrix),
+      mainBlockSignTex: this.librarySignTex,
+      roofSignTex: this.roofSignTex,
+      createSignMaterial: (tex, transparent, emissiveScale) =>
+        this.createCampusSignMaterial(tex, transparent, emissiveScale),
+      signEmissiveMats: this.signEmissiveMats,
+      dynamicNightLights: this.dynamicNightLights,
+      disposables: this.disposables,
+    });
+    this.libraryInteriorGroup = interiorGroup;
 
-    // Central Library Signboard on East Facade facing 12m Spine
-    const libSignMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(11.0, 1.3),
-      this.createCampusSignMaterial(this.librarySignTex, false, 0.24)
-    );
-    libSignMesh.rotation.y = Math.PI / 2;
-    libSignMesh.position.set(9.1, 9.0, -23);
-    this.group.add(libSignMesh);
-
-    // Large glass reading atrium window
-    this.addBox(9.15, 5.5, -23, 0.1, 6.0, 14.0, this.materials.windowGlass, 0, false);
+    // Spacious Library Entrance Garden, Central Paved Passage, Right Exit & Circular Tree Seating
+    buildLibraryExpandedFrontage({
+      physics: this.physics,
+      wind: this.wind,
+      group: this.group,
+      enqueueStatic: (geo, mat, castShadow, receiveShadow, matrix) =>
+        this.enqueueStaticGeometry(geo, mat, castShadow, receiveShadow, matrix),
+      patchVegetationWindShader: (shader, minY, maxY, ampScale) =>
+        this.patchSimpleVegetationWindShader(shader, minY, maxY, ampScale),
+      disposables: this.disposables,
+    });
 
     // B. Student Service Block (x = -8, z = 7, footprint 36m x 20m)
     // 2-Story Block South of Library across 6m road (z = -8)
@@ -3172,10 +3236,34 @@ export class CVRCampusMap {
   // --- 9. CSE Building & AC Sheet Workshop Sheds ---
 
   private buildCSEBuildingAndWorkshops(): void {
-    // A. CSE Building (x = 76, z = -23, footprint 84m x 18m)
-    // Long 4-Story Computing Facilities Block South of Landscape Garden across 12m road (z = -38)
-    this.addBox(76, 8.0, -23, 84, 16.0, 18, this.materials.academicWall);
-    this.addBox(76, 16.4, -23, 85, 0.8, 19, this.materials.academicCornice);
+    // A. CSE Building (Relocated +8.0m South to z = -24..-6, footprint 84m x 18m)
+    // Opens a 9.5m corridor on its North (-Z) side for the Tree-Lined Walkway & Middle Entrance (E)
+    const L = CSE_PHASE_A_LAYOUT;
+    const cseZ = L.cseCenterZ; // -15.0
+    const doorMinX = L.midEntranceX - L.midEntranceHalfW; // 74.0
+    const doorMaxX = L.midEntranceX + L.midEntranceHalfW; // 78.0
+    const vestMinX = doorMinX - 1.0; // 73.0
+    const vestMaxX = doorMaxX + 1.0; // 79.0
+    const vestBackZ = L.cseMinZ + 5.5; // -18.5
+
+    // Upper 3 stories (y = 3.5..16.0m) preserved intact
+    this.addBox(L.cseCenterX, 9.75, cseZ, 84, 12.5, 18, this.materials.academicWall);
+    this.addBox(L.cseCenterX, 16.4, cseZ, 85, 0.8, 19, this.materials.academicCornice);
+
+    // Ground floor split cleanly around accessible 6.0m x 5.5m Middle Entrance Vestibule
+    this.addBox((L.cseMinX + vestMinX) * 0.5, 1.75, cseZ, vestMinX - L.cseMinX, 3.5, 18, this.materials.academicWall);
+    this.addBox((vestMaxX + L.cseMaxX) * 0.5, 1.75, cseZ, L.cseMaxX - vestMaxX, 3.5, 18, this.materials.academicWall);
+    this.addBox(L.midEntranceX, 1.75, (vestBackZ + L.cseMaxZ) * 0.5, vestMaxX - vestMinX, 3.5, L.cseMaxZ - vestBackZ, this.materials.academicWall);
+
+    // Accessible Middle Entrance (E) doorway piers, overhead lintel, vestibule floor & framed portal
+    this.addBox(L.midEntranceX, 0.025, (L.cseMinZ + vestBackZ) * 0.5, vestMaxX - vestMinX, 0.05, vestBackZ - L.cseMinZ, this.materials.avenueConcrete);
+    this.addBox(vestMinX + 0.5, 1.75, L.cseMinZ + 0.25, 1.0, 3.5, 0.5, this.materials.academicWall);
+    this.addBox(doorMaxX + 0.5, 1.75, L.cseMinZ + 0.25, 1.0, 3.5, 0.5, this.materials.academicWall);
+    this.addBox(L.midEntranceX, 3.3, L.cseMinZ + 0.25, 4.0, 0.4, 0.5, this.materials.academicWall);
+    // Sleek doorway jamb trim & overhead canopy lip marking Middle Entrance (E)
+    this.addBox(doorMinX + 0.06, 1.55, L.cseMinZ - 0.04, 0.12, 3.1, 0.22, this.materials.ironGateBlack);
+    this.addBox(doorMaxX - 0.06, 1.55, L.cseMinZ - 0.04, 0.12, 3.1, 0.22, this.materials.ironGateBlack);
+    this.addBox(L.midEntranceX, 3.18, L.cseMinZ - 0.45, 4.8, 0.18, 1.1, this.materials.academicCornice);
 
     // CSE BLOCK Signboard on West Facade facing the 12M Spine Avenue
     const cseSignMesh = new THREE.Mesh(
@@ -3183,23 +3271,44 @@ export class CVRCampusMap {
       this.createCampusSignMaterial(this.cseSignTex, false, 0.24)
     );
     cseSignMesh.rotation.y = -Math.PI / 2; // Face West
-    cseSignMesh.position.set(33.9, 12.0, -23);
+    cseSignMesh.position.set(33.9, 12.0, cseZ);
     this.group.add(cseSignMesh);
 
-    // Continuous glass computer lab ribbon windows
+    // Continuous glass computer lab ribbon windows (North ground floor clears Middle Entrance x=74..78)
     for (let f = 1; f <= 3; f++) {
-      this.addBox(76, f * 4.0, -13.9, 74.0, 1.6, 0.1, this.materials.windowGlass, 0, false);
-      this.addBox(76, f * 4.0, -32.1, 74.0, 1.6, 0.1, this.materials.windowGlass, 0, false);
+      this.addBox(L.cseCenterX, f * 4.0, L.cseMaxZ + 0.1, 74.0, 1.6, 0.1, this.materials.windowGlass, 0, false);
+      if (f === 1) {
+        this.addBox(53.5, f * 4.0, L.cseMinZ - 0.1, 35.0, 1.6, 0.1, this.materials.windowGlass, 0, false);
+        this.addBox(98.5, f * 4.0, L.cseMinZ - 0.1, 35.0, 1.6, 0.1, this.materials.windowGlass, 0, false);
+      } else {
+        this.addBox(L.cseCenterX, f * 4.0, L.cseMinZ - 0.1, 74.0, 1.6, 0.1, this.materials.windowGlass, 0, false);
+      }
     }
 
     // Solar panels on CSE roof
-    this.addBox(76, 16.9, -23, 76.0, 0.1, 14.0, this.materials.solarPanel, 0, false);
+    this.addBox(L.cseCenterX, 16.9, cseZ, 76.0, 0.1, 14.0, this.materials.solarPanel, 0, false);
 
-    // B. AC Sheet Workshop Buildings 1, 2, and 3 (Pitched terracotta-red industrial sheds)
+    // Tree-Lined Walkway, Middle Entrance Cross-Spur, 21-Step Cellar Staircase & Two Same-Column Rooms
+    buildCSEWalkwayAndCellar({
+      physics: this.physics,
+      wind: this.wind,
+      group: this.group,
+      grassMaterial: this.materials.grass,
+      enqueueStatic: (geo, mat, castShadow, receiveShadow, matrix) =>
+        this.enqueueStaticGeometry(geo, mat, castShadow, receiveShadow, matrix),
+      patchVegetationWindShader: (shader, minY, maxY, ampScale) =>
+        this.patchSimpleVegetationWindShader(shader, minY, maxY, ampScale),
+      dynamicNightLights: this.dynamicNightLights,
+      proximityNightLights: this.cseProximityLights,
+      signEmissiveMats: this.signEmissiveMats,
+      disposables: this.disposables,
+    });
+
+    // B. AC Sheet Workshop Buildings 1, 2, and 3 (Relocated cleanly clear of CSE Block & Cross-Roads #8/#9)
     const sheds = [
-      { x: 82, z: 2, w: 60, d: 14, label: 'AC Sheet Building-1' },
-      { x: 92, z: 16, w: 56, d: 14, label: 'AC Sheet Building-2' },
-      { x: 114, z: 34, w: 48, d: 16, label: 'AC Sheet Building-3' },
+      { x: 82, z: 10, w: 60, d: 14, label: 'AC Sheet Building-1' },
+      { x: 64, z: 34, w: 56, d: 14, label: 'AC Sheet Building-2' },
+      { x: 118, z: 34, w: 48, d: 16, label: 'AC Sheet Building-3' },
     ];
     sheds.forEach((s) => {
       // Lower brick walls
@@ -3212,18 +3321,18 @@ export class CVRCampusMap {
   // --- 10. Cricket Stadium Oval & Sports Courts ---
 
   private buildCricketGroundAndSportsCourts(): void {
-    // A. Cricket Stadium Oval (x = 82, z = 72, 84m x 64m)
+    // A. Cricket Stadium Oval (Shifted +6m South to x = 82, z = 78, 84m x 64m)
     // Full green turf cricket stadium oval in the South-East quadrant
     const ovalGeo = new THREE.CylinderGeometry(42, 42, 0.15, 32);
     ovalGeo.scale(1.0, 1.0, 0.76);
     this.disposables.push(ovalGeo);
     const turfMesh = new THREE.Mesh(ovalGeo, this.materials.cricketTurf);
-    turfMesh.position.set(82, 0.08, 72);
+    turfMesh.position.set(82, 0.08, 78);
     turfMesh.receiveShadow = true;
     this.group.add(turfMesh);
 
     // Central Clay Cricket Pitch (22 yards = 20.1m x 3.05m)
-    this.addBox(82, 0.17, 72, 3.2, 0.04, 20.1, this.materials.cricketPitch, 0, false);
+    this.addBox(82, 0.17, 78, 3.2, 0.04, 20.1, this.materials.cricketPitch, 0, false);
 
     // White Boundary Rope Line
     const ropeGeo = new THREE.TorusGeometry(38, 0.15, 8, 32);
@@ -3231,12 +3340,12 @@ export class CVRCampusMap {
     this.disposables.push(ropeGeo);
     const ropeMesh = new THREE.Mesh(ropeGeo, this.materials.roadMarking);
     ropeMesh.rotation.x = Math.PI / 2;
-    ropeMesh.position.set(82, 0.18, 72);
+    ropeMesh.position.set(82, 0.18, 78);
     this.group.add(ropeMesh);
 
-    // Spectator Pavilion at South end of Cricket ground (z = 98)
-    this.addBox(82, 2.5, 98, 44, 5.0, 8.0, this.materials.academicWall);
-    this.addBox(82, 5.3, 98, 46, 0.6, 9.0, this.materials.academicCornice);
+    // Spectator Pavilion at South end of Cricket ground (z = 104, clear North of South Canal)
+    this.addBox(82, 2.5, 104, 44, 5.0, 8.0, this.materials.academicWall);
+    this.addBox(82, 5.3, 104, 46, 0.6, 9.0, this.materials.academicCornice);
 
     // B. Sports Courts & Exam Hall
     // Basketball Court (x = -2, z = 36)
@@ -3247,9 +3356,9 @@ export class CVRCampusMap {
     // Exam Hall & Workshop-1 (x = -24, z = 68, footprint 32m x 20m)
     this.addBox(-24, 4.5, 68, 32, 9.0, 20, this.materials.academicWall);
 
-    // Utilities: Transformer & Generator Room (x = -56, z = 48) & STP (x = -102, z = -5)
-    this.addBox(-56, 2.0, 48, 14, 4.0, 10, this.materials.academicWall);
-    this.addBox(-102, 1.5, -5, 12, 3.0, 12, this.materials.concrete);
+    // Utilities: Relocated Transformer & Generator Room (-14m -> x = -70, z = 48) & STP (-25m -> x = -127, z = -5)
+    this.addBox(-70, 2.0, 48, 14, 4.0, 10, this.materials.academicWall);
+    this.addBox(-127, 1.5, -5, 12, 3.0, 12, this.materials.concrete);
   }
 
   // --- 11. Boy's Hostel & West Campus ---
@@ -3323,24 +3432,24 @@ export class CVRCampusMap {
       };
     }
 
-    // 3. CSE Building (x: 34 to 125, z: -42 to -12)
-    if (x >= 34 && x <= 125 && z > -42 && z <= -12) {
+    // 3. CSE Building, Tree-Lined Walkway & Cellar (x: 34 to 145, z: -42 to -5)
+    if (x >= 34 && x <= 145 && z > -42 && z <= -5) {
       return {
         zone: 'Computer Science Block (CSE)',
-        description: '4-Story Computing Facilities, AI/ML Research Laboratories & Innovation Centers',
+        description: 'Tree-Lined Walkway, Middle Entrance, Descending Cellar & 4-Story CSE Block',
       };
     }
 
-    // 4. AC Sheet Workshop Sheds (x: 34 to 135, z: -12 to 42)
-    if (x >= 34 && x <= 135 && z > -12 && z <= 42) {
+    // 4. AC Sheet Workshop Sheds (x: 34 to 145, z: -5 to 45)
+    if (x >= 34 && x <= 145 && z > -5 && z <= 45) {
       return {
         zone: 'AC Sheet Workshop Sheds',
         description: 'Pitched Terracotta-Red Workshop Sheds (Buildings 1, 2, and 3)',
       };
     }
 
-    // 5. Cricket Stadium & Pavilion (x: 34, z > 42)
-    if (x >= 34 && z > 42) {
+    // 5. Cricket Stadium & Pavilion (x: 34, z > 45)
+    if (x >= 34 && z > 45) {
       return {
         zone: 'Cricket Stadium & Pavilion',
         description: 'Athletic Turf Oval, Central Pitch & Stepped Spectator Pavilion',
@@ -3363,24 +3472,24 @@ export class CVRCampusMap {
       };
     }
 
-    // 8. Central Library (x: -36 to 30, z: -42 to -12)
-    if (x >= -36 && x <= 30 && z > -42 && z <= -12) {
+    // 8. Central Library (x: -45 to 30, z: -42 to -12)
+    if (x >= -45 && x <= 30 && z > -42 && z <= -12) {
       return {
         zone: 'Central Library',
         description: '3-Story Central Academic Library South of Main Building',
       };
     }
 
-    // 9. First Year Block (x < -36, z: -42 to 15)
-    if (x < -36 && z > -42 && z <= 15) {
+    // 9. First Year Block (x < -45, z: -42 to 15)
+    if (x < -45 && z > -42 && z <= 15) {
       return {
         zone: 'First Year Block',
         description: '4-Story Freshman Engineering Academic Complex',
       };
     }
 
-    // 10. Student Service Block (x: -36 to 30, z: -12 to 20)
-    if (x >= -36 && x <= 30 && z > -12 && z <= 20) {
+    // 10. Student Service Block (x: -45 to 30, z: -12 to 20)
+    if (x >= -45 && x <= 30 && z > -12 && z <= 20) {
       return {
         zone: 'Student Service Block',
         description: 'Student Center, Administrative Counters & Amenities Block',
@@ -3489,6 +3598,7 @@ export class CVRCampusMap {
       { x: 25.0, y: 0.04, z: -38.0, radius: 14.0, color: portalWarmColor, strength: 0.32 },
       { x: -38.0, y: 0.04, z: -75.0, radius: 13.0, color: portalWarmColor, strength: 0.30 },
       { x: -38.0, y: 0.04, z: -38.0, radius: 13.0, color: warmStreetColor, strength: 0.28 },
+      { x: -52.0, y: 0.04, z: -38.0, radius: 13.0, color: warmStreetColor, strength: 0.28 },
 
       // Bus Parking Ground (evenly distributed subtle pools across 60 parked buses & center lane)
       { x: 56.0, y: 0.04, z: -157.0, radius: 22.0, color: neutralBayColor, strength: 0.13 },
@@ -3507,12 +3617,19 @@ export class CVRCampusMap {
       { x: 79.5, y: 0.045, z: -88.0, radius: 10.5, color: parkWarmColor, strength: 0.26 },
       { x: 79.5, y: 0.045, z: -56.0, radius: 10.5, color: parkWarmColor, strength: 0.26 },
 
-      // Academic Building Entrances (Main Block, PG Block, First Year, Library, CSE, Hostel)
-      { x: 14.5, y: 0.52, z: -75.0, radius: 13.5, color: portalWarmColor, strength: 0.38 },
+      // Academic Building Entrances (Main Block East canopy, flat lobby & North gate, PG Block, First Year, Library, CSE, Hostel)
+      { x: 10.2, y: 0.04, z: -68.0, radius: 6.8, color: portalWarmColor, strength: 0.16 },
+      { x: 2.5, y: 0.62, z: -68.0, radius: 6.0, color: portalWarmColor, strength: 0.14 },
+      { x: -11.0, y: 0.04, z: -92.5, radius: 5.5, color: portalWarmColor, strength: 0.16 },
       { x: -41.5, y: 0.04, z: -75.0, radius: 12.0, color: portalWarmColor, strength: 0.34 },
-      { x: -41.5, y: 0.04, z: -10.0, radius: 11.0, color: portalWarmColor, strength: 0.28 },
-      { x: 11.0, y: 0.04, z: -23.0, radius: 11.0, color: portalWarmColor, strength: 0.30 },
-      { x: 32.5, y: 0.04, z: -23.0, radius: 12.0, color: neutralBayColor, strength: 0.26 },
+      { x: -55.5, y: 0.04, z: -10.0, radius: 11.0, color: portalWarmColor, strength: 0.28 },
+      { x: 2.2, y: 0.05, z: -23.0, radius: 9.5, color: portalWarmColor, strength: 0.26 },
+      { x: 11.5, y: 0.045, z: -23.0, radius: 10.0, color: parkWarmColor, strength: 0.16 },
+      { x: 12.2, y: 0.955, z: -15.0, radius: 6.5, color: parkWarmColor, strength: 0.14 },
+      { x: 32.5, y: 0.04, z: -15.0, radius: 12.0, color: neutralBayColor, strength: 0.26 },
+      { x: 38.0, y: 0.04, z: -32.0, radius: 10.0, color: portalWarmColor, strength: 0.18 },
+      { x: 76.0, y: 0.04, z: -25.5, radius: 9.5, color: portalWarmColor, strength: 0.22 },
+      { x: 117.5, y: 0.04, z: -28.75, radius: 7.5, color: portalWarmColor, strength: 0.20 },
       { x: -155.0, y: 0.04, z: 96.0, radius: 14.0, color: warmStreetColor, strength: 0.28 },
     ];
 
@@ -3581,8 +3698,8 @@ export class CVRCampusMap {
       { x: 64.0, y: 12.0, z: -143.0, color: 0xe6effc, intensity: 40, distance: 56, decay: 1.35 },
       // Bus Parking Ground East Overhead Fill (even, non-glaring)
       { x: 116.0, y: 12.0, z: -143.0, color: 0xe6effc, intensity: 40, distance: 56, decay: 1.35 },
-      // Main Block Double-Height East Portico & Steps
-      { x: 15.5, y: 6.4, z: -75.0, color: 0xffe5b8, intensity: 30, distance: 26, decay: 1.65 },
+      // Main Block Central Canopy Bay & Dark Steps/Ramp (distance limited to stop cleanly before Spine Road)
+      { x: 6.8, y: 5.2, z: -68.0, color: 0xffe4be, intensity: 11.5, distance: 14.5, decay: 2.0 },
       // PG Block East Entrance & Signboard
       { x: -41.5, y: 6.8, z: -75.0, color: 0xffe9c8, intensity: 28, distance: 26, decay: 1.65 },
       // CVR Park Central Pathway & Landscaping
@@ -3629,9 +3746,47 @@ export class CVRCampusMap {
     }
   }
 
-  public update(dt: number): void {
+  public update(dt: number, viewerPos?: { x: number; y: number; z: number }): void {
     if (this.waypointChevron) {
       this.waypointChevron.rotation.y += dt * 1.2;
+    }
+    if (this.mainBlockInteriorGroup && viewerPos) {
+      const dx = viewerPos.x - -11.5;
+      const dz = viewerPos.z - -68.0;
+      const distSq = dx * dx + dz * dz;
+      // Hysteresis visibility culling for detailed interior partitions & fixtures (visible within 82m)
+      if (this.mainBlockInteriorGroup.visible) {
+        if (distSq > 86 * 86) this.mainBlockInteriorGroup.visible = false;
+      } else if (distSq < 78 * 78) {
+        this.mainBlockInteriorGroup.visible = true;
+      }
+    }
+    if (this.libraryInteriorGroup && viewerPos) {
+      const dx = viewerPos.x - -23.4;
+      const dz = viewerPos.z - -23.0;
+      const distSq = dx * dx + dz * dz;
+      if (this.libraryInteriorGroup.visible) {
+        if (distSq > 76 * 76) this.libraryInteriorGroup.visible = false;
+      } else if (distSq < 68 * 68) {
+        this.libraryInteriorGroup.visible = true;
+      }
+    }
+    if (this.cseProximityLights.length > 0 && viewerPos) {
+      const vx = viewerPos.x;
+      const vy = viewerPos.y;
+      const vz = viewerPos.z;
+      const nf = Math.max(0, this.lastNightFactor);
+      for (const item of this.cseProximityLights) {
+        const inBounds = vx >= item.minX && vx <= item.maxX && vz >= item.minZ && vz <= item.maxZ && (!item.cellarOnly || vy < 4.5);
+        if (item.cellarOnly) {
+          item.light.visible = inBounds;
+          item.light.intensity = inBounds ? item.baseIntensity * (1.0 + 0.35 * nf) : 0;
+        } else {
+          const lit = inBounds && nf > 0.01;
+          item.light.visible = lit;
+          item.light.intensity = lit ? item.baseIntensity * 1.45 * nf : 0;
+        }
+      }
     }
   }
 

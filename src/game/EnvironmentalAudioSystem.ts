@@ -10,6 +10,7 @@ export const DEFAULT_AUDIO_SETTINGS: AudioSettingsState = {
   environmentalVolume: 0.58,
   birdVolume: 0.72,
   windVolume: 0.64,
+  footstepVolume: 0.75,
   muted: false,
   isUnlocked: false,
   isLoaded: false,
@@ -81,6 +82,7 @@ export class EnvironmentalAudioSystem {
   private envBus: GainNode;
   private birdBus: GainNode;
   private windBus: GainNode;
+  private footstepBus: GainNode;
   private recordDest: MediaStreamAudioDestinationNode | null = null;
 
   private buffers = new Map<string, AudioBuffer>();
@@ -157,9 +159,11 @@ export class EnvironmentalAudioSystem {
     this.envBus = this.ctx.createGain();
     this.birdBus = this.ctx.createGain();
     this.windBus = this.ctx.createGain();
+    this.footstepBus = this.ctx.createGain();
     this.envBus.connect(this.masterGain);
     this.birdBus.connect(this.masterGain);
     this.windBus.connect(this.masterGain);
+    this.footstepBus.connect(this.masterGain);
     this.masterGain.connect(this.listener.getInput());
 
     this.applyAllGains(true);
@@ -236,6 +240,7 @@ export class EnvironmentalAudioSystem {
         if (typeof parsed.environmentalVolume === 'number') base.environmentalVolume = clamp01(parsed.environmentalVolume);
         if (typeof parsed.birdVolume === 'number') base.birdVolume = clamp01(parsed.birdVolume);
         if (typeof parsed.windVolume === 'number') base.windVolume = clamp01(parsed.windVolume);
+        if (typeof parsed.footstepVolume === 'number') base.footstepVolume = clamp01(parsed.footstepVolume);
         if (typeof parsed.muted === 'boolean') base.muted = parsed.muted;
       }
     } catch {
@@ -254,6 +259,7 @@ export class EnvironmentalAudioSystem {
           environmentalVolume: this.settings.environmentalVolume,
           birdVolume: this.settings.birdVolume,
           windVolume: this.settings.windVolume,
+          footstepVolume: this.settings.footstepVolume,
           muted: this.settings.muted,
         })
       );
@@ -266,11 +272,12 @@ export class EnvironmentalAudioSystem {
     return { ...this.settings };
   }
 
-  public updateSettings(patch: Partial<Pick<AudioSettingsState, 'masterVolume' | 'environmentalVolume' | 'birdVolume' | 'windVolume' | 'muted'>>): void {
+  public updateSettings(patch: Partial<Pick<AudioSettingsState, 'masterVolume' | 'environmentalVolume' | 'birdVolume' | 'windVolume' | 'footstepVolume' | 'muted'>>): void {
     if (patch.masterVolume !== undefined) this.settings.masterVolume = clamp01(patch.masterVolume);
     if (patch.environmentalVolume !== undefined) this.settings.environmentalVolume = clamp01(patch.environmentalVolume);
     if (patch.birdVolume !== undefined) this.settings.birdVolume = clamp01(patch.birdVolume);
     if (patch.windVolume !== undefined) this.settings.windVolume = clamp01(patch.windVolume);
+    if (patch.footstepVolume !== undefined) this.settings.footstepVolume = clamp01(patch.footstepVolume);
     if (patch.muted !== undefined) this.settings.muted = Boolean(patch.muted);
 
     this.applyAllGains(false);
@@ -338,6 +345,7 @@ export class EnvironmentalAudioSystem {
     this.setGainParam(this.envBus.gain, isAudible ? this.settings.environmentalVolume : 0.0, ramp);
     this.setGainParam(this.birdBus.gain, isAudible ? this.settings.birdVolume : 0.0, ramp);
     this.setGainParam(this.windBus.gain, isAudible ? this.settings.windVolume : 0.0, ramp);
+    this.setGainParam(this.footstepBus.gain, isAudible ? this.settings.footstepVolume : 0.0, ramp);
 
     if (!isAudible) {
       // Stop every active loop & spatial voice and suspend this AudioContext hardware output
@@ -1020,6 +1028,7 @@ export class EnvironmentalAudioSystem {
       this.envBus.disconnect();
       this.birdBus.disconnect();
       this.windBus.disconnect();
+      this.footstepBus.disconnect();
       this.masterGain.disconnect();
       if (this.recordDest) {
         try {
@@ -1036,5 +1045,17 @@ export class EnvironmentalAudioSystem {
 
     this.buffers.clear();
     this.perBirdCooldowns.clear();
+  }
+
+  public getAudioContext(): AudioContext {
+    return this.ctx;
+  }
+
+  public getFootstepBus(): GainNode {
+    return this.footstepBus;
+  }
+
+  public isOutputSilent(): boolean {
+    return !this.systemEnabled || this.settings.muted || this.settings.masterVolume <= 0.001;
   }
 }

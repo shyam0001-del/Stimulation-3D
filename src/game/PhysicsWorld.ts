@@ -6,6 +6,10 @@ export interface RayHit {
   point?: { x: number; y: number; z: number };
 }
 
+export interface RayHitWithNormal extends RayHit {
+  normal: { x: number; y: number; z: number };
+}
+
 export class PhysicsWorld {
   private world: RAPIER.World;
   private static initPromise: Promise<void> | null = null;
@@ -98,6 +102,7 @@ export class PhysicsWorld {
       .setTranslation(x, y, z)
       .lockRotations() // Lock rotational degrees to prevent tipping over
       .setLinearDamping(0.2)
+      .setCcdEnabled(true)
       .setCanSleep(false);
 
     const body = this.world.createRigidBody(bodyDesc);
@@ -177,6 +182,94 @@ export class PhysicsWorld {
       }
     } catch (e) {
       console.warn('castRay error suppressed:', e);
+    }
+    return null;
+  }
+
+  /**
+   * Raycast returning impact point and surface normal (for walkable ground & obstacle face filtering).
+   */
+  public castRayWithNormal(
+    origin: { x: number; y: number; z: number },
+    direction: { x: number; y: number; z: number },
+    maxToi: number,
+    solid: boolean = true,
+    excludeCollider?: RAPIER.Collider
+  ): RayHitWithNormal | null {
+    if (this.isDisposed) return null;
+    try {
+      const ray = new RAPIER.Ray(origin, direction);
+      const hit = this.world.castRayAndGetNormal(
+        ray,
+        maxToi,
+        solid,
+        undefined,
+        undefined,
+        excludeCollider
+      );
+
+      if (hit) {
+        return {
+          timeOfImpact: hit.timeOfImpact,
+          collider: hit.collider,
+          normal: { x: hit.normal.x, y: hit.normal.y, z: hit.normal.z },
+          point: {
+            x: origin.x + direction.x * hit.timeOfImpact,
+            y: origin.y + direction.y * hit.timeOfImpact,
+            z: origin.z + direction.z * hit.timeOfImpact,
+          },
+        };
+      }
+    } catch (e) {
+      console.warn('castRayWithNormal error suppressed:', e);
+    }
+    return null;
+  }
+
+  private capsuleShapeCache = new Map<string, RAPIER.Capsule>();
+
+  /**
+   * Sweeps an upright capsule volume along a direction vector to verify unobstructed traversal clearance.
+   */
+  public castCapsuleShape(
+    origin: { x: number; y: number; z: number },
+    direction: { x: number; y: number; z: number },
+    halfHeight: number,
+    radius: number,
+    maxToi: number,
+    stopAtPenetration: boolean = true,
+    excludeCollider?: RAPIER.Collider
+  ): RayHitWithNormal | null {
+    if (this.isDisposed) return null;
+    try {
+      const key = `${halfHeight.toFixed(3)}:${radius.toFixed(3)}`;
+      let shape = this.capsuleShapeCache.get(key);
+      if (!shape) {
+        shape = new RAPIER.Capsule(halfHeight, radius);
+        this.capsuleShapeCache.set(key, shape);
+      }
+      const hit = this.world.castShape(
+        origin,
+        { x: 0, y: 0, z: 0, w: 1 },
+        direction,
+        shape,
+        0.01,
+        maxToi,
+        stopAtPenetration,
+        undefined,
+        undefined,
+        excludeCollider
+      );
+      if (hit) {
+        return {
+          timeOfImpact: hit.time_of_impact,
+          collider: hit.collider,
+          normal: { x: hit.normal1.x, y: hit.normal1.y, z: hit.normal1.z },
+          point: { x: hit.witness1.x, y: hit.witness1.y, z: hit.witness1.z },
+        };
+      }
+    } catch (e) {
+      console.warn('castCapsuleShape error suppressed:', e);
     }
     return null;
   }

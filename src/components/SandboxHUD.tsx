@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { GameState, CVR_LANDMARKS, LandmarkLocation, AudioSettingsState } from '../types/game';
+import { drawCampusMinimap } from '../utils/campusMinimap';
 import {
   MapPin,
   Activity,
@@ -35,7 +36,7 @@ interface SandboxHUDProps {
   onPreviewMinutes?: (totalMinutes: number) => void;
   onToggleAccelerated?: () => void;
   onUpdateAudio?: (
-    patch: Partial<Pick<AudioSettingsState, 'masterVolume' | 'environmentalVolume' | 'birdVolume' | 'windVolume' | 'muted'>>
+    patch: Partial<Pick<AudioSettingsState, 'masterVolume' | 'environmentalVolume' | 'birdVolume' | 'windVolume' | 'footstepVolume' | 'muted'>>
   ) => void;
 }
 
@@ -54,6 +55,7 @@ export const SandboxHUD: React.FC<SandboxHUDProps> = ({
   const [isTeleportOpen, setIsTeleportOpen] = useState(false);
   const [isMinimapExpanded, setIsMinimapExpanded] = useState(false);
   const [isAudioOpen, setIsAudioOpen] = useState(false);
+  const [copiedTrace, setCopiedTrace] = useState(false);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -78,342 +80,7 @@ export const SandboxHUD: React.FC<SandboxHUDProps> = ({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const w = canvas.width;
-    const h = canvas.height;
-
-    // Campus is 420m x 420m, from -210 to +210 in world coords
-    // World coordinates: North = -Z (Up on map), South = +Z (Down on map)
-    // West = -X (Left on map), East = +X (Right on map)
-    const mapExtent = 210;
-    const worldToMapX = (wx: number) => ((wx + mapExtent) / (mapExtent * 2)) * w;
-    const worldToMapY = (wz: number) => ((wz + mapExtent) / (mapExtent * 2)) * h;
-
-    // Clear background (Deep slate void)
-    ctx.fillStyle = '#090d16';
-    ctx.fillRect(0, 0, w, h);
-
-    // 1. Campus Grounds Base (Dark lush green)
-    const minX = worldToMapX(-200);
-    const maxX = worldToMapX(200);
-    const minY = worldToMapY(-200);
-    const maxY = worldToMapY(200);
-    ctx.fillStyle = '#142918';
-    ctx.fillRect(minX, minY, maxX - minX, maxY - minY);
-
-    // 2. Racha Kalwa Rain Water Canal (Curving along East and South perimeter)
-    ctx.fillStyle = '#0284c7'; // Sky/canal blue
-    // East Canal Section (x: 148 to 156, z: -140 to 115)
-    ctx.fillRect(
-      worldToMapX(148),
-      worldToMapY(-140),
-      worldToMapX(156) - worldToMapX(148),
-      worldToMapY(115) - worldToMapY(-140)
-    );
-    // South Canal Section (x: -160 to 156, z: 111 to 119)
-    ctx.fillRect(
-      worldToMapX(-160),
-      worldToMapY(111),
-      worldToMapX(156) - worldToMapX(-160),
-      worldToMapY(119) - worldToMapY(111)
-    );
-
-    // 3. 60-Bus Bay on LEFT (x: 34 to 150, z: -171 to -115, light sand soil #d2b79b)
-    ctx.fillStyle = '#d2b79b';
-    ctx.fillRect(
-      worldToMapX(34),
-      worldToMapY(-171),
-      worldToMapX(150) - worldToMapX(34),
-      worldToMapY(-115) - worldToMapY(-171)
-    );
-    ctx.strokeStyle = '#eab308';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(
-      worldToMapX(34),
-      worldToMapY(-171),
-      worldToMapX(150) - worldToMapX(34),
-      worldToMapY(-115) - worldToMapY(-171)
-    );
-
-    // Bus indicators in 6 columns x 10 rows (6 North + 4 South)
-    ctx.fillStyle = '#ca8a04';
-    const hudCols = [50.25, 62.75, 86.25, 98.75, 122.25, 134.75];
-    const hudSlots = [-168.0, -164.2, -160.4, -156.6, -152.8, -149.0, -129.0, -125.6, -122.2, -118.8];
-    hudCols.forEach(cx => {
-      hudSlots.forEach(sz => {
-        ctx.fillRect(worldToMapX(cx - 5.25), worldToMapY(sz - 1.25), 6, 3);
-      });
-    });
-
-    // 4. CVR Park (Lush green park opposite Main Block: x: 34 to 125, z: -104 to -40)
-    ctx.fillStyle = '#15803d';
-    ctx.fillRect(
-      worldToMapX(34),
-      worldToMapY(-104),
-      worldToMapX(125) - worldToMapX(34),
-      worldToMapY(-40) - worldToMapY(-104)
-    );
-    ctx.strokeStyle = '#22c55e';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(
-      worldToMapX(34),
-      worldToMapY(-104),
-      worldToMapX(125) - worldToMapX(34),
-      worldToMapY(-40) - worldToMapY(-104)
-    );
-    // HT Tower indicator in CVR Park
-    ctx.fillStyle = '#f59e0b';
-    ctx.beginPath();
-    ctx.arc(worldToMapX(142), worldToMapY(-162), 3, 0, Math.PI * 2);
-    ctx.fill();
-
-    // 5. Road Network (Dark slate asphalt #334155)
-    ctx.fillStyle = '#334155';
-
-    // North Approach Highway (z: -193 to -179, width 14m)
-    ctx.fillRect(minX, worldToMapY(-193), maxX - minX, worldToMapY(-179) - worldToMapY(-193));
-
-    // Entrance Avenue Corridor (x: 18.8 to 31.2, z: -172 to -115)
-    ctx.fillRect(
-      worldToMapX(18.8),
-      worldToMapY(-172),
-      worldToMapX(31.2) - worldToMapX(18.8),
-      worldToMapY(-115) - worldToMapY(-172)
-    );
-
-    // First Left Connection into Bus Bay (z = -138)
-    ctx.fillRect(
-      worldToMapX(28.5),
-      worldToMapY(-144),
-      worldToMapX(46) - worldToMapX(28.5),
-      worldToMapY(-132) - worldToMapY(-144)
-    );
-
-    // Second Left Connection into Bus Bay from Inner Junction (z = -110)
-    ctx.fillRect(
-      worldToMapX(31.2),
-      worldToMapY(-115),
-      worldToMapX(150) - worldToMapX(31.2),
-      worldToMapY(-105) - worldToMapY(-115)
-    );
-
-    // Round Inner Junction at z = -110
-    ctx.fillStyle = '#64748b';
-    ctx.beginPath();
-    ctx.arc(worldToMapX(25), worldToMapY(-110), 6, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#eab308';
-    ctx.beginPath();
-    ctx.arc(worldToMapX(25), worldToMapY(-110), 2.5, 0, Math.PI * 2);
-    ctx.fill();
-
-    // PG Block Road turning RIGHT from junction (z: -114.5 to -105.5, x: 18.8 to -85)
-    ctx.fillStyle = '#334155';
-    ctx.fillRect(
-      worldToMapX(-85),
-      worldToMapY(-114.5),
-      worldToMapX(18.8) - worldToMapX(-85),
-      worldToMapY(-105.5) - worldToMapY(-114.5)
-    );
-
-    // Straight Pedestrian Walkway from Small Gate (x: 8.0, z: -172 to -110, dedicated pink/magenta line)
-    ctx.fillStyle = '#f472b6';
-    ctx.fillRect(
-      worldToMapX(6.8),
-      worldToMapY(-172),
-      worldToMapX(9.2) - worldToMapX(6.8),
-      worldToMapY(-110) - worldToMapY(-172)
-    );
-
-    // Dedicated Bus Exit Gate & Driveway (x: -3.75, z: -172 to -110)
-    ctx.fillStyle = '#475569';
-    ctx.fillRect(
-      worldToMapX(-7.5),
-      worldToMapY(-172),
-      worldToMapX(0.0) - worldToMapX(-7.5),
-      worldToMapY(-110) - worldToMapY(-172)
-    );
-
-    // Continuing Parallel Roads past junction (z: -105 to -40, between Main Block & CVR Park)
-    ctx.fillStyle = '#334155';
-    ctx.fillRect(
-      worldToMapX(18.8),
-      worldToMapY(-105),
-      worldToMapX(31.2) - worldToMapX(18.8),
-      worldToMapY(-40) - worldToMapY(-105)
-    );
-
-    // South Campus Core Avenue (z: -40 to 115)
-    ctx.fillRect(
-      worldToMapX(18.8),
-      worldToMapY(-40),
-      worldToMapX(31.2) - worldToMapX(18.8),
-      worldToMapY(115) - worldToMapY(-40)
-    );
-
-    // North Loop Road (z: -134.5 to -125.5, x: -86 to 140, width 9m)
-    ctx.fillRect(
-      worldToMapX(-86),
-      worldToMapY(-134.5),
-      worldToMapX(140) - worldToMapX(-86),
-      worldToMapY(-125.5) - worldToMapY(-134.5)
-    );
-
-    // West Outer Road (x: -89.8 to -82.2, z: -130 to 78, width 7.6m)
-    ctx.fillRect(
-      worldToMapX(-89.8),
-      worldToMapY(-130),
-      worldToMapX(-82.2) - worldToMapX(-89.8),
-      worldToMapY(78) - worldToMapY(-130)
-    );
-
-    // Main Block West Road (x: -37.8 to -30.2, z: -130 to -10, width 7.6m)
-    ctx.fillRect(
-      worldToMapX(-37.8),
-      worldToMapY(-130),
-      worldToMapX(-30.2) - worldToMapX(-37.8),
-      worldToMapY(-10) - worldToMapY(-130)
-    );
-
-    // Central Cross Road (z: -50.8 to -43.2, x: -86 to 31, width 7.6m)
-    ctx.fillRect(
-      worldToMapX(-86),
-      worldToMapY(-50.8),
-      worldToMapX(31) - worldToMapX(-86),
-      worldToMapY(-43.2) - worldToMapY(-50.8)
-    );
-
-    // South Loop Road (z: 14.2 to 21.8, x: -86 to 140, width 7.6m)
-    ctx.fillRect(
-      worldToMapX(-86),
-      worldToMapY(14.2),
-      worldToMapX(140) - worldToMapX(-86),
-      worldToMapY(21.8) - worldToMapY(14.2)
-    );
-
-    // East Perimeter Road (x: 137 to 143, z: -130 to 105, width 6m)
-    ctx.fillRect(
-      worldToMapX(137),
-      worldToMapY(-130),
-      worldToMapX(143) - worldToMapX(137),
-      worldToMapY(105) - worldToMapY(-130)
-    );
-
-    // South Road (z: 102 to 108, x: -86 to 140, width 6m)
-    ctx.fillRect(
-      worldToMapX(-86),
-      worldToMapY(102),
-      worldToMapX(140) - worldToMapX(-86),
-      worldToMapY(108) - worldToMapY(102)
-    );
-
-    // 6. Cricket Stadium Oval
-    const cOvalX = worldToMapX(82);
-    const cOvalY = worldToMapY(72);
-    const cRadiusX = (42 / (mapExtent * 2)) * w;
-    const cRadiusY = (32 / (mapExtent * 2)) * h;
-    ctx.beginPath();
-    ctx.ellipse(cOvalX, cOvalY, cRadiusX, cRadiusY, 0, 0, Math.PI * 2);
-    ctx.fillStyle = '#22c55e';
-    ctx.fill();
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-
-    // Central Cricket Pitch
-    ctx.fillStyle = '#d97706';
-    ctx.fillRect(cOvalX - 4, cOvalY - 2, 8, 4);
-
-    // 7. Sports Courts
-    // Basketball
-    ctx.fillStyle = '#ea580c';
-    ctx.fillRect(worldToMapX(-16), worldToMapY(29), worldToMapX(12) - worldToMapX(-16), worldToMapY(43) - worldToMapY(29));
-    // Volleyball
-    ctx.fillStyle = '#eab308';
-    ctx.fillRect(worldToMapX(-8), worldToMapY(60), worldToMapX(12) - worldToMapX(-8), worldToMapY(76) - worldToMapY(60));
-
-    // 8. Building Footprints
-    const buildings = [
-      { name: 'GATE', x: 25, z: -172, w: 22, d: 6, color: '#f59e0b' },
-      { name: 'MAIN', x: -12, z: -75, w: 44, d: 56, color: '#38bdf8' },
-      { name: 'PORTICO', x: 14, z: -75, w: 8, d: 20, color: '#0284c7' },
-      { name: 'PG', x: -65, z: -75, w: 42, d: 56, color: '#94a3b8' },
-      { name: 'LIB', x: -12, z: -23, w: 42, d: 22, color: '#cbd5e1' },
-      { name: 'FY', x: -65, z: -10, w: 42, d: 46, color: '#94a3b8' },
-      { name: 'SSB', x: -8, z: 7, w: 36, d: 20, color: '#a78bfa' },
-      { name: 'CSE', x: 76, z: -23, w: 84, d: 18, color: '#60a5fa' },
-      { name: 'WS1', x: 76, z: 2, w: 80, d: 10, color: '#f87171' },
-      { name: 'WS2', x: 76, z: 18, w: 80, d: 10, color: '#f87171' },
-      { name: 'WS3', x: 76, z: 34, w: 80, d: 10, color: '#f87171' },
-      { name: 'EXAM', x: -24, z: 68, w: 26, d: 16, color: '#94a3b8' },
-      { name: 'XFMR', x: -56, z: 48, w: 14, d: 12, color: '#eab308' },
-      { name: 'STP', x: -102, z: -5, w: 16, d: 16, color: '#06b6d4' },
-      { name: 'HOSTEL', x: -155, z: 115, w: 45, d: 30, color: '#94a3b8' },
-      { name: 'STORE', x: -132, z: 78, w: 20, d: 14, color: '#64748b' },
-    ];
-
-    buildings.forEach((b) => {
-      const bx = worldToMapX(b.x - b.w / 2);
-      const by = worldToMapY(b.z - b.d / 2);
-      const bw = worldToMapX(b.x + b.w / 2) - bx;
-      const bh = worldToMapY(b.z + b.d / 2) - by;
-
-      ctx.fillStyle = b.color;
-      ctx.fillRect(bx, by, Math.max(bw, 2), Math.max(bh, 2));
-      ctx.strokeStyle = '#0f172a';
-      ctx.lineWidth = 0.8;
-      ctx.strokeRect(bx, by, Math.max(bw, 2), Math.max(bh, 2));
-
-      // Building label (show if map is big enough)
-      if (w >= 180 && b.name !== 'PORTICO') {
-        ctx.fillStyle = '#ffffff';
-        ctx.font = 'bold 7px sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(b.name, bx + bw / 2, by + bh / 2);
-      }
-    });
-
-    // 9. Perimeter Compound Wall
-    ctx.strokeStyle = '#475569';
-    ctx.lineWidth = 1.2;
-    ctx.strokeRect(minX, minY, maxX - minX, maxY - minY);
-
-    // 10. Live Player Position & Rotating Directional Arrow
-    const px = worldToMapX(state.playerPosition.x);
-    const py = worldToMapY(state.playerPosition.z);
-
-    // Player beacon glow
-    ctx.beginPath();
-    ctx.arc(px, py, 6, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(245, 158, 11, 0.35)';
-    ctx.fill();
-
-    ctx.beginPath();
-    ctx.arc(px, py, 3.5, 0, Math.PI * 2);
-    ctx.fillStyle = '#f59e0b';
-    ctx.fill();
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-
-    // Player Direction Arrow
-    ctx.save();
-    ctx.translate(px, py);
-    ctx.rotate(-state.playerRotationY - Math.PI / 2);
-    ctx.beginPath();
-    ctx.moveTo(0, -8);
-    ctx.lineTo(3.5, 2);
-    ctx.lineTo(-3.5, 2);
-    ctx.closePath();
-    ctx.fillStyle = '#38bdf8';
-    ctx.fill();
-    ctx.restore();
-
-    // 11. North Indicator
-    ctx.fillStyle = '#38bdf8';
-    ctx.font = 'bold 9px monospace';
-    ctx.textAlign = 'left';
-    ctx.fillText('▲ N', 6, 13);
+    drawCampusMinimap(ctx, canvas.width, canvas.height, state.playerPosition, state.playerRotationY);
   }, [state.playerPosition, state.playerRotationY, isMinimapExpanded]);
 
   return (
@@ -733,6 +400,7 @@ export const SandboxHUD: React.FC<SandboxHUDProps> = ({
                     { key: 'environmentalVolume' as const, label: 'Environment', val: state.audio.environmentalVolume },
                     { key: 'birdVolume' as const, label: 'Birds', val: state.audio.birdVolume },
                     { key: 'windVolume' as const, label: 'Wind & Leaves', val: state.audio.windVolume },
+                    { key: 'footstepVolume' as const, label: 'Footsteps', val: state.audio.footstepVolume ?? 0.75 },
                   ].map((ch) => (
                     <div key={ch.key} className="flex items-center justify-between gap-2">
                       <span className="text-slate-300 w-24 shrink-0 text-[10px] font-medium">{ch.label}</span>
@@ -760,6 +428,40 @@ export const SandboxHUD: React.FC<SandboxHUDProps> = ({
                   ))}
                 </div>
               )}
+            </div>
+          )}
+
+          {/* Temporary Live Animation Diagnostics Panel (for diagnosing live browser Run playback) */}
+          {state.animDiag && (
+            <div className="pointer-events-auto w-72 rounded-xl bg-slate-900/85 backdrop-blur-md border border-cyan-500/30 shadow-xl px-3 py-2 text-[10px] font-mono text-slate-200 space-y-1">
+              <div className="flex items-center justify-between border-b border-white/10 pb-1">
+                <span className="font-bold text-cyan-300 uppercase tracking-wider">Anim Diag (Temp)</span>
+                <button
+                  onClick={() => {
+                    const ge = (window as unknown as { __gameEngine?: { player?: { getAnimationDiagnosticTrace?: () => unknown[] } } }).__gameEngine;
+                    const trace = ge?.player?.getAnimationDiagnosticTrace?.() ?? [];
+                    void navigator.clipboard?.writeText(JSON.stringify(trace, null, 2));
+                    setCopiedTrace(true);
+                    setTimeout(() => setCopiedTrace(false), 1500);
+                  }}
+                  className="px-1.5 py-0.5 rounded bg-cyan-500/20 hover:bg-cyan-500/35 text-cyan-200 border border-cyan-400/40 cursor-pointer"
+                >
+                  {copiedTrace ? 'Copied!' : 'Copy Trace'}
+                </button>
+              </div>
+              <div className="flex justify-between">
+                <span>Act: <strong className="text-white">{state.animDiag.actionName}</strong> ({state.animDiag.actionTime}/{state.animDiag.actionDuration}s)</span>
+                <span>x{state.animDiag.timeScale}</span>
+              </div>
+              <div className="text-slate-300">
+                W: i:{state.animDiag.idleWeight} w:{state.animDiag.walkWeight} r:{state.animDiag.runWeight} j:{state.animDiag.jumpWeight}
+              </div>
+              <div className="text-amber-300">
+                Legs°: LH:{state.animDiag.leftHipDeg} RH:{state.animDiag.rightHipDeg} | LK:{state.animDiag.leftKneeDeg} RK:{state.animDiag.rightKneeDeg}
+              </div>
+              <div className="text-slate-400">
+                g:{state.animDiag.grounded ? 'Y' : 'N'} blk:{state.animDiag.blocked ? 'Y' : 'N'} p:{state.animDiag.paused ? 'Y' : 'N'} st:{state.animDiag.stairState} tr:{state.animDiag.traversalState}
+              </div>
             </div>
           )}
         </div>
@@ -817,7 +519,7 @@ export const SandboxHUD: React.FC<SandboxHUDProps> = ({
                 <span>
                   <strong className="text-white">{state.playerSpeed}</strong> m/s
                 </span>
-                {state.isSprinting && (
+                {state.isSprinting && Number(state.playerSpeed) > 0.25 && (
                   <span className="px-1 py-0.2 rounded bg-amber-500/20 text-amber-300 text-[9px] font-sans font-bold">
                     SPRINT
                   </span>
@@ -868,6 +570,40 @@ export const SandboxHUD: React.FC<SandboxHUDProps> = ({
                 <span className="text-xs font-bold text-white uppercase tracking-wider">
                   Get on
                 </span>
+              </div>
+            </div>
+          )}
+
+          {/* Temporary Live Animation Diagnostics Panel (for diagnosing live browser Run playback) */}
+          {state.animDiag && (
+            <div className="pointer-events-auto w-72 rounded-xl bg-slate-900/85 backdrop-blur-md border border-cyan-500/30 shadow-xl px-3 py-2 text-[10px] font-mono text-slate-200 space-y-1">
+              <div className="flex items-center justify-between border-b border-white/10 pb-1">
+                <span className="font-bold text-cyan-300 uppercase tracking-wider">Anim Diag (Temp)</span>
+                <button
+                  onClick={() => {
+                    const ge = (window as unknown as { __gameEngine?: { player?: { getAnimationDiagnosticTrace?: () => unknown[] } } }).__gameEngine;
+                    const trace = ge?.player?.getAnimationDiagnosticTrace?.() ?? [];
+                    void navigator.clipboard?.writeText(JSON.stringify(trace, null, 2));
+                    setCopiedTrace(true);
+                    setTimeout(() => setCopiedTrace(false), 1500);
+                  }}
+                  className="px-1.5 py-0.5 rounded bg-cyan-500/20 hover:bg-cyan-500/35 text-cyan-200 border border-cyan-400/40 cursor-pointer"
+                >
+                  {copiedTrace ? 'Copied!' : 'Copy Trace'}
+                </button>
+              </div>
+              <div className="flex justify-between">
+                <span>Act: <strong className="text-white">{state.animDiag.actionName}</strong> ({state.animDiag.actionTime}/{state.animDiag.actionDuration}s)</span>
+                <span>x{state.animDiag.timeScale}</span>
+              </div>
+              <div className="text-slate-300">
+                W: i:{state.animDiag.idleWeight} w:{state.animDiag.walkWeight} r:{state.animDiag.runWeight} j:{state.animDiag.jumpWeight}
+              </div>
+              <div className="text-amber-300">
+                Legs°: LH:{state.animDiag.leftHipDeg} RH:{state.animDiag.rightHipDeg} | LK:{state.animDiag.leftKneeDeg} RK:{state.animDiag.rightKneeDeg}
+              </div>
+              <div className="text-slate-400">
+                g:{state.animDiag.grounded ? 'Y' : 'N'} blk:{state.animDiag.blocked ? 'Y' : 'N'} p:{state.animDiag.paused ? 'Y' : 'N'} st:{state.animDiag.stairState} tr:{state.animDiag.traversalState}
               </div>
             </div>
           )}

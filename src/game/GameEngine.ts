@@ -10,6 +10,7 @@ import { DayNightCycle, AtmosphereFrame, IBLStopDescriptor } from './DayNightCyc
 import { EnvironmentalWind } from './EnvironmentalWind';
 import { CloudShadowSystem } from './CloudShadowSystem';
 import { EnvironmentalAudioSystem } from './EnvironmentalAudioSystem';
+import { FootstepAudioSystem } from './FootstepAudioSystem';
 import { GameState, AudioSettingsState } from '../types/game';
 
 export class GameEngine {
@@ -35,6 +36,7 @@ export class GameEngine {
   public cameraController!: ThirdPersonCamera;
   public birds!: BirdWildlifeSystem;
   public audio!: EnvironmentalAudioSystem;
+  public footsteps!: FootstepAudioSystem;
 
   // Fixed Timestep Loop Accumulator (60Hz physics for Apple Silicon & desktop)
   private readonly fixedTimeStep = 1 / 60;
@@ -47,6 +49,13 @@ export class GameEngine {
   private asyncGLBScanRemaining = 20.0;
   private readonly shadowRayOrigin = { x: 0, y: 0, z: 0 };
   private readonly shadowRayDir = { x: 0, y: -1, z: 0 };
+  private readonly shadowRight = new THREE.Vector3();
+  private readonly shadowUp = new THREE.Vector3();
+  private readonly shadowForward = new THREE.Vector3();
+  private readonly worldUp = new THREE.Vector3(0, 1, 0);
+  private readonly altUp = new THREE.Vector3(0, 0, 1);
+  private readonly shadowExtent = 75;
+  private readonly shadowMapRes = 2048;
   private playerContactShadowMesh: THREE.Mesh | null = null;
   private playerContactShadowMat: THREE.MeshBasicMaterial | null = null;
   private playerContactShadowTex: THREE.CanvasTexture | null = null;
@@ -62,10 +71,12 @@ export class GameEngine {
   // Key tracking for vehicle interactions
   private onKeyDownBound: (e: KeyboardEvent) => void;
   private onResizeBound: () => void;
+  private resizeSettleTimer: number | null = null;
+  private readonly mobileDriveKeys: Record<string, boolean> = {};
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
-    this.onResizeBound = this.onResize.bind(this);
+    this.onResizeBound = this.handleViewportChange.bind(this);
     this.onKeyDownBound = this.handleKeyDown.bind(this);
   }
 
@@ -154,6 +165,24 @@ export class GameEngine {
       this.birds.getHeroTreePositions()
     );
 
+    // 12. Initialize Footstep Audio System sharing EnvironmentalAudioSystem's AudioContext & masterGain
+    this.footsteps = new FootstepAudioSystem(
+      this.audio.getAudioContext(),
+      this.audio.getFootstepBus(),
+      () => this.audio.isOutputSilent()
+    );
+    this.player.onFootstep = (foot, speed, isSprinting) => {
+      if (this.vehicles.isDriving || !this.player.isGrounded || speed <= 0.35) {
+        return;
+      }
+      this.footsteps.triggerFootstep(foot, speed, isSprinting);
+    };
+    this.player.onLocomotionStateChange = (movingGrounded) => {
+      if (!movingGrounded || this.vehicles.isDriving) {
+        this.footsteps.stopImmediately();
+      }
+    };
+
     // Sync Reset Gate (R) from PlayerController directly to GameEngine reset
     this.player.onResetRequested = () => {
       this.resetPlayerPosition();
@@ -178,6 +207,10 @@ export class GameEngine {
 
     // 10. Attach Event Listeners
     window.addEventListener('resize', this.onResizeBound);
+    window.addEventListener('orientationchange', this.onResizeBound);
+    document.addEventListener('fullscreenchange', this.onResizeBound);
+    document.addEventListener('webkitfullscreenchange', this.onResizeBound);
+    window.visualViewport?.addEventListener('resize', this.onResizeBound);
     window.addEventListener('keydown', this.onKeyDownBound);
   }
 
@@ -257,14 +290,14 @@ export class GameEngine {
     this.dirLight = new THREE.DirectionalLight(0xfff3de, 2.25);
     this.dirLight.castShadow = true;
 
-    this.dirLight.shadow.mapSize.width = 2048;
-    this.dirLight.shadow.mapSize.height = 2048;
+    this.dirLight.shadow.mapSize.width = this.shadowMapRes;
+    this.dirLight.shadow.mapSize.height = this.shadowMapRes;
     this.dirLight.shadow.camera.near = 10;
     this.dirLight.shadow.camera.far = 380;
     this.dirLight.shadow.bias = -0.0004;
     this.dirLight.shadow.normalBias = 0.015;
 
-    const shadowExtent = 75;
+    const shadowExtent = this.shadowExtent;
     this.dirLight.shadow.camera.left = -shadowExtent;
     this.dirLight.shadow.camera.right = shadowExtent;
     this.dirLight.shadow.camera.top = shadowExtent;
@@ -287,7 +320,12 @@ export class GameEngine {
 
     this.dirLight.color.copy(frame.shadowLightColor);
     this.dirLight.intensity = frame.shadowLightIntensity;
-    this.dirLight.position.set(this.sunVec.x * 160, this.sunVec.y * 160, this.sunVec.z * 160);
+    if (this.player) {
+      const p = this.player.getInterpolatedPosition();
+      this.updateSnappedDirectionalShadow(p.x, p.z);
+    } else {
+      this.updateSnappedDirectionalShadow(0, 0);
+    }
 
     this.hemiLight.color.copy(frame.hemiSkyColor);
     this.hemiLight.groundColor.copy(frame.hemiGroundColor);
@@ -408,24 +446,64 @@ export class GameEngine {
     this.finishTimeModeTransition(prevMinutes);
   }
 
-  private handleKeyDown(e: KeyboardEvent): void {
-    if (e.code === 'KeyF') {
-      if (this.vehicles.isDriving) {
-        // Exit active vehicle
-        this.vehicles.exitVehicle((x, y, z, facingAngle) => {
-          this.player.teleportTo(x, y, z, facingAngle);
-          this.player.setVisible(true);
-        });
-      } else {
-        // Check proximity to vehicle
-        const playerPos = this.player.getPosition();
-        const nearby = this.vehicles.getNearbyVehicle(playerPos, 4.2);
-        if (nearby) {
-          this.vehicles.enterVehicle(nearby);
-          this.player.setVisible(false);
-        }
+  private toggleVehicleInteraction(): void {
+    if (this.vehicles.isDriving) {
+      // Exit active vehicle
+      this.vehicles.exitVehicle((x, y, z, facingAngle) => {
+        this.player.teleportTo(x, y, z, facingAngle);
+        this.player.setVisible(true);
+      });
+    } else {
+      // Check proximity to vehicle
+      const playerPos = this.player.getPosition();
+      const nearby = this.vehicles.getNearbyVehicle(playerPos, 4.2);
+      if (nearby) {
+        this.footsteps?.stopImmediately();
+        this.vehicles.enterVehicle(nearby);
+        this.player.setVisible(false);
       }
     }
+  }
+
+  private handleKeyDown(e: KeyboardEvent): void {
+    if (e.code === 'KeyF') {
+      this.toggleVehicleInteraction();
+    }
+  }
+
+  public setTouchMode(enabled: boolean): void {
+    this.cameraController?.setTouchMode(enabled);
+    if (!enabled) {
+      this.resetAllMobileInputs();
+    }
+  }
+
+  public triggerContextAction(): void {
+    if (this.vehicles.isDriving || this.vehicles.getNearbyVehicle(this.player.getPosition(), 4.2)) {
+      this.toggleVehicleInteraction();
+      return;
+    }
+    // On foot away from vehicles, contextual action triggers traversal/vault/jump
+    this.player.triggerContextJumpPulse();
+  }
+
+  public resetAllMobileInputs(): void {
+    this.player?.resetMobileInput();
+  }
+
+  private getEffectiveVehicleKeys(): Record<string, boolean> {
+    const mi = this.player.mobileInput;
+    if (Math.abs(mi.forward) < 0.15 && Math.abs(mi.right) < 0.15 && !mi.jump) {
+      return this.player.keys;
+    }
+    const base = this.player.keys;
+    const out = this.mobileDriveKeys;
+    out['KeyW'] = Boolean(base['KeyW'] || base['ArrowUp'] || mi.forward > 0.15);
+    out['KeyS'] = Boolean(base['KeyS'] || base['ArrowDown'] || mi.forward < -0.15);
+    out['KeyA'] = Boolean(base['KeyA'] || base['ArrowLeft'] || mi.right < -0.15);
+    out['KeyD'] = Boolean(base['KeyD'] || base['ArrowRight'] || mi.right > 0.15);
+    out['Space'] = Boolean(base['Space'] || mi.jump);
+    return out;
   }
 
   public start(): void {
@@ -448,33 +526,36 @@ export class GameEngine {
     const cameraAzimuth = this.cameraController.getAzimuth();
 
     while (this.accumulator >= this.fixedTimeStep) {
+      this.player.capturePreviousPhysicsTransform();
       this.physics.step();
 
       if (this.vehicles.isDriving && this.vehicles.activeVehicle) {
-        this.vehicles.physicsUpdate(this.fixedTimeStep, this.player.keys);
+        this.vehicles.physicsUpdate(this.fixedTimeStep, this.getEffectiveVehicleKeys());
         // Keep player position anchored to vehicle so zone tracking & teleporting stays coherent
         const vPos = this.vehicles.activeVehicle.rigidBody.translation();
         this.player.rigidBody.setTranslation({ x: vPos.x, y: vPos.y + 1.0, z: vPos.z }, true);
         this.player.rigidBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
+        this.player.resetInterpolationHistory(vPos.x, vPos.y + 1.0, vPos.z);
       } else {
         this.player.physicsUpdate(this.fixedTimeStep, cameraAzimuth);
         this.vehicles.physicsUpdate(this.fixedTimeStep, this.player.keys);
+        this.player.syncCurrentPhysicsTransform();
       }
 
       this.accumulator -= this.fixedTimeStep;
     }
 
-    // Sync visuals with Rapier physics
-    this.player.updateVisuals();
+    // Interpolate visual character transform by accumulator remainder alpha in [0, 1)
+    const renderAlpha = this.accumulator / this.fixedTimeStep;
+    this.player.updateVisuals(renderAlpha);
     this.vehicles.updateVisuals();
-    this.campus.update(frameDelta);
+    this.campus.update(frameDelta, this.player.getPosition());
 
     // Continuous 24-hour Hyderabad Day/Night Cycle & Sky Updates
     const atmosphereFrame = this.dayNightCycle.update(frameDelta);
-    this.updatePlayerContactShadow(atmosphereFrame.solar.elevationDeg);
     this.applyAtmosphereFrame(atmosphereFrame, false);
 
-    // Determine target entity for camera & sunlight
+    // Determine target entity for smooth interpolated camera follow & texel-snapped sunlight
     let focusPos: { x: number; y: number; z: number };
     let activeSpeed = this.player.currentSpeed;
 
@@ -487,19 +568,12 @@ export class GameEngine {
       // Follow vehicle with camera (distance = 7.5m for clear vehicle framing)
       this.cameraController.update(frameDelta, focusPos, 0.4, 7.5, v.collider);
     } else {
-      const pPos = this.player.getPosition();
-      focusPos = { x: pPos.x, y: pPos.y, z: pPos.z };
-      // Follow character with camera (distance = 3.4m, upper chest target +0.42m)
+      focusPos = this.player.getInterpolatedPosition();
       this.cameraController.update(frameDelta, focusPos, 0.42, undefined, this.player.collider);
     }
 
-    // Dynamic sunlight shadow camera tracking
-    this.dirLight.target.position.set(focusPos.x, 0, focusPos.z);
-    this.dirLight.position.set(
-      focusPos.x + this.sunVec.x * 160,
-      this.sunVec.y * 160,
-      focusPos.z + this.sunVec.z * 160
-    );
+    this.updatePlayerContactShadow(atmosphereFrame.solar.elevationDeg, focusPos);
+    this.updateSnappedDirectionalShadow(focusPos.x, focusPos.z);
 
     // Update Shared Wind, Living Sky & continuous cloud simulation
     this.wind.update(frameDelta);
@@ -590,7 +664,7 @@ export class GameEngine {
           ? this.vehicles.activeVehicle.yaw
           : this.player.getRotationY(),
       playerSpeed: Number(activeSpeed.toFixed(1)),
-      isSprinting: this.player.isSprinting,
+      isSprinting: this.player.isSprinting && activeSpeed > 0.25,
       isGrounded: this.player.isGrounded,
       isPointerLocked: this.cameraController.isPointerLocked,
       vehicleInteraction:
@@ -631,18 +705,21 @@ export class GameEngine {
         };
       })(),
       audio: this.audio ? this.audio.getSettings() : undefined,
+      animDiag: this.player ? this.player.getAnimationDiagnosticState() : undefined,
     });
   }
 
   public updateAudioSettings(
-    patch: Partial<Pick<AudioSettingsState, 'masterVolume' | 'environmentalVolume' | 'birdVolume' | 'windVolume' | 'muted'>>
+    patch: Partial<Pick<AudioSettingsState, 'masterVolume' | 'environmentalVolume' | 'birdVolume' | 'windVolume' | 'footstepVolume' | 'muted'>>
   ): void {
     if (!this.audio) return;
     const prev = this.audio.getSettings();
     const nextMuted = patch.muted !== undefined ? Boolean(patch.muted) : prev.muted;
     const nextMaster = patch.masterVolume !== undefined ? patch.masterVolume : prev.masterVolume;
     this.audio.updateSettings(patch);
-    if (!nextMuted && nextMaster > 0.001) {
+    if (nextMuted || nextMaster <= 0.001) {
+      this.footsteps?.stopImmediately();
+    } else {
       void this.audio.unlock();
     }
     this.reportState();
@@ -650,6 +727,8 @@ export class GameEngine {
 
   public async selectCharacter(presetOrUrl: import('../types/game').CharacterPreset | string): Promise<void> {
     await this.player.setCharacter(presetOrUrl);
+    const pos = this.player.getPosition();
+    this.player.resetInterpolationHistory(pos.x, pos.y, pos.z, this.player.getRotationY());
     this.cloudShadows?.attachToObject(this.scene);
     this.reportState();
   }
@@ -733,14 +812,49 @@ export class GameEngine {
     this.playerContactShadowMesh = mesh;
   }
 
-  private updatePlayerContactShadow(solarElevationDeg: number): void {
+  /**
+   * Snaps the directional light target in light-space orthographic texel increments so
+   * world shadows remain sub-texel stationary across the campus while running or turning.
+   */
+  private updateSnappedDirectionalShadow(focusX: number, focusZ: number): void {
+    this.shadowForward.copy(this.sunVec).normalize();
+    const refUp = Math.abs(this.shadowForward.y) > 0.995 ? this.altUp : this.worldUp;
+    this.shadowRight.crossVectors(refUp, this.shadowForward).normalize();
+    this.shadowUp.crossVectors(this.shadowForward, this.shadowRight).normalize();
+
+    const texelSize = (this.shadowExtent * 2) / this.shadowMapRes;
+    const rawU = focusX * this.shadowRight.x + focusZ * this.shadowRight.z;
+    const rawV = focusX * this.shadowUp.x + focusZ * this.shadowUp.z;
+    const rawW = focusX * this.shadowForward.x + focusZ * this.shadowForward.z;
+
+    const snapU = Math.round(rawU / texelSize) * texelSize;
+    const snapV = Math.round(rawV / texelSize) * texelSize;
+
+    const tx = this.shadowRight.x * snapU + this.shadowUp.x * snapV + this.shadowForward.x * rawW;
+    const ty = this.shadowRight.y * snapU + this.shadowUp.y * snapV + this.shadowForward.y * rawW;
+    const tz = this.shadowRight.z * snapU + this.shadowUp.z * snapV + this.shadowForward.z * rawW;
+
+    this.dirLight.target.position.set(tx, ty, tz);
+    this.dirLight.position.set(
+      tx + this.shadowForward.x * 160,
+      ty + this.shadowForward.y * 160,
+      tz + this.shadowForward.z * 160
+    );
+    this.dirLight.target.updateMatrixWorld();
+    this.dirLight.updateMatrixWorld();
+  }
+
+  private updatePlayerContactShadow(
+    solarElevationDeg: number,
+    interpolatedPlayerPos?: { x: number; y: number; z: number }
+  ): void {
     if (!this.playerContactShadowMesh || !this.playerContactShadowMat) return;
     if (this.vehicles.isDriving) {
       this.playerContactShadowMesh.visible = false;
       return;
     }
     this.playerContactShadowMesh.visible = true;
-    const p = this.player.getPosition();
+    const p = interpolatedPlayerPos ?? this.player.getInterpolatedPosition();
     const footY = p.y - 0.83;
 
     // Project onto exact supporting terrain/step height below character via downward raycast
@@ -768,10 +882,21 @@ export class GameEngine {
     this.playerContactShadowMesh.position.set(p.x, groundY + 0.046, p.z);
   }
 
+  private handleViewportChange(): void {
+    this.onResize();
+    if (this.resizeSettleTimer !== null) {
+      window.clearTimeout(this.resizeSettleTimer);
+    }
+    this.resizeSettleTimer = window.setTimeout(() => {
+      this.resizeSettleTimer = null;
+      this.onResize();
+    }, 120);
+  }
+
   private onResize(): void {
     if (!this.renderer || !this.cameraController) return;
-    const width = window.innerWidth;
-    const height = window.innerHeight;
+    const width = Math.max(1, Math.round(window.visualViewport?.width ?? window.innerWidth));
+    const height = Math.max(1, Math.round(window.visualViewport?.height ?? window.innerHeight));
     this.renderer.setSize(width, height);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     this.cameraController.resize(width, height);
@@ -787,7 +912,16 @@ export class GameEngine {
       this.animationFrameId = null;
     }
 
+    if (this.resizeSettleTimer !== null) {
+      window.clearTimeout(this.resizeSettleTimer);
+      this.resizeSettleTimer = null;
+    }
+
     window.removeEventListener('resize', this.onResizeBound);
+    window.removeEventListener('orientationchange', this.onResizeBound);
+    document.removeEventListener('fullscreenchange', this.onResizeBound);
+    document.removeEventListener('webkitfullscreenchange', this.onResizeBound);
+    window.visualViewport?.removeEventListener('resize', this.onResizeBound);
     window.removeEventListener('keydown', this.onKeyDownBound);
 
     this.dayNightCycle?.dispose();
@@ -809,6 +943,7 @@ export class GameEngine {
     this.campus?.dispose();
     this.livingSky?.dispose();
     this.cloudShadows?.dispose();
+    this.footsteps?.dispose();
     this.audio?.dispose();
     this.birds?.dispose();
     this.physics?.dispose();

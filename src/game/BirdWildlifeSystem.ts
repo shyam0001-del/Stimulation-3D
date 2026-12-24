@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { EnvironmentalWind } from './EnvironmentalWind';
+import { getLibraryGardenTreeConfigs } from './LibraryFrontageBuilder';
+import { getCSEWalkwayTreeConfigs } from './CSEWalkwayCellarBuilder';
 
 export type PigeonLifecycleState =
   | 'FLYING'
@@ -206,17 +208,20 @@ export class BirdWildlifeSystem {
     { minX: 16.5, maxX: 33.5, minY: 0, maxY: 9.2, minZ: -173.4, maxZ: -170.6 },
     // Sandstone Emblem Monument + Security Cabin + Bus Exit Gate
     { minX: -8.2, maxX: 16.8, minY: 0, maxY: 7.6, minZ: -175.6, maxZ: -170.2 },
-    // Main Block + East Portico
-    { minX: -35.0, maxX: 11.0, minY: 0, maxY: 17.8, minZ: -104.0, maxZ: -46.0 },
-    { minX: 10.0, maxX: 19.0, minY: 0, maxY: 10.2, minZ: -86.0, maxZ: -64.0 },
-    // PG Block & First Year Block
+    // Main Block (Relocated G+2 Curved Structure Z=-91..-45 + Portico Canopies)
+    { minX: -33.0, maxX: 11.4, minY: 0, maxY: 14.5, minZ: -92.0, maxZ: -44.0 },
+    { minX: 5.5, maxX: 13.8, minY: 0, maxY: 10.0, minZ: -74.5, maxZ: -61.5 },
+    { minX: -16.0, maxX: -6.0, minY: 0, maxY: 5.5, minZ: -94.5, maxZ: -90.5 },
+    // PG Block & First Year Block (First Year relocated -14.0m to x=-100..-58)
     { minX: -87.0, maxX: -43.0, minY: 0, maxY: 17.4, minZ: -104.0, maxZ: -46.0 },
-    { minX: -87.0, maxX: -43.0, minY: 0, maxY: 17.4, minZ: -33.5, maxZ: 13.5 },
-    // Central Library & Student Service Block
-    { minX: -34.0, maxX: 10.0, minY: 0, maxY: 13.4, minZ: -35.0, maxZ: -11.5 },
+    { minX: -101.0, maxX: -57.0, minY: 0, maxY: 17.4, minZ: -33.5, maxZ: 13.5 },
+    // Central Library (Relocated -12.0m to x=-43.8..-3.0 + Canopy x=1.4 + Dome 17.6m) & Student Service Block
+    { minX: -44.5, maxX: 2.0, minY: 0, maxY: 18.5, minZ: -34.0, maxZ: -11.5 },
     { minX: -27.0, maxX: 11.0, minY: 0, maxY: 10.0, minZ: -3.5, maxZ: 17.5 },
-    // CSE Building
-    { minX: 33.0, maxX: 119.0, minY: 0, maxY: 17.4, minZ: -33.0, maxZ: -13.5 },
+    // CSE Building (Relocated +8.0m South to z = -24..-6) & Relocated AC Sheet Sheds
+    { minX: 33.0, maxX: 119.0, minY: 0, maxY: 17.4, minZ: -24.5, maxZ: -5.5 },
+    { minX: 51.0, maxX: 113.0, minY: 0, maxY: 7.2, minZ: 2.5, maxZ: 17.5 },
+    { minX: 35.0, maxX: 143.0, minY: 0, maxY: 7.2, minZ: 25.5, maxZ: 42.5 },
     // High-Tension Steel Lattice Tower
     { minX: 133.0, maxX: 151.0, minY: 0, maxY: 37.5, minZ: -171.0, maxZ: -153.0 },
     // 60 Parked College Buses in North Bus Bay (up to ~3.4m tall)
@@ -254,6 +259,24 @@ export class BirdWildlifeSystem {
       [32.6, -52.0, 1, 1.06, 2.50], [32.6, -46.0, 1, 1.04, 4.70],
     ] as [number, number, 1 | 2, number, number][]).map(([x, z, v, s, r]) => ({
       x, z, variant: v, scale: s, rotationY: r, canopyRadius: 2.9 * s, topY: 9.0 * s,
+    })),
+    ...getLibraryGardenTreeConfigs().map((t) => ({
+      x: t.x,
+      z: t.z,
+      variant: t.variant,
+      scale: t.scale,
+      rotationY: t.rotationY,
+      canopyRadius: 2.9 * t.scale,
+      topY: t.y + 9.0 * t.scale,
+    })),
+    ...getCSEWalkwayTreeConfigs().map((t) => ({
+      x: t.x,
+      z: t.z,
+      variant: t.variant,
+      scale: t.scale,
+      rotationY: t.rotationY,
+      canopyRadius: 2.9 * t.scale,
+      topY: 9.0 * t.scale,
     })),
   ];
 

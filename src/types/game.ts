@@ -108,6 +108,29 @@ export interface GameState {
   };
   audio?: AudioSettingsState;
   cloudShadow?: CloudShadowDiagnosticState;
+  animDiag?: {
+    actionName: string;
+    actionTime: number;
+    actionDuration: number;
+    actionWeight: number;
+    timeScale: number;
+    paused: boolean;
+    enabled: boolean;
+    idleWeight: number;
+    walkWeight: number;
+    runWeight: number;
+    jumpWeight: number;
+    leftHipDeg: number;
+    rightHipDeg: number;
+    leftKneeDeg: number;
+    rightKneeDeg: number;
+    grounded: boolean;
+    blocked: boolean;
+    stairState: string;
+    traversalState: string;
+    landingTimer: number;
+    poseInterp: boolean;
+  };
 }
 
 export interface CloudShadowDiagnosticState {
@@ -125,6 +148,7 @@ export interface AudioSettingsState {
   environmentalVolume: number;
   birdVolume: number;
   windVolume: number;
+  footstepVolume: number;
   muted: boolean;
   isUnlocked: boolean;
   isLoaded: boolean;
@@ -183,15 +207,15 @@ export const CVR_LANDMARKS: LandmarkLocation[] = [
   {
     name: 'Central Library',
     shortLabel: 'Library',
-    x: -12,
+    x: 8.5,
     y: 1.5,
     z: -23,
-    description: '3-Story Central Academic Library South of Main Building',
+    description: '3-Story Central Academic Library with Spacious Entrance Garden',
   },
   {
     name: 'First Year Block',
     shortLabel: 'First Year',
-    x: -65,
+    x: -55,
     y: 1.5,
     z: -10,
     description: '4-Story Freshman Engineering Academic Complex',
@@ -207,17 +231,17 @@ export const CVR_LANDMARKS: LandmarkLocation[] = [
   {
     name: 'Computer Science Block (CSE)',
     shortLabel: 'CSE Block',
-    x: 76,
+    x: 34.0,
     y: 1.5,
-    z: -23,
-    description: '4-Story Computing Facilities, AI/ML Labs & Innovation Centers',
+    z: -28.75,
+    description: 'Tree-Lined Walkway, Middle Entrance, Descending Cellar & 4-Story CSE Block',
   },
   {
     name: 'AC Sheet Workshop Sheds',
     shortLabel: 'Workshops',
-    x: 92,
+    x: 48,
     y: 1.5,
-    z: 16,
+    z: 10,
     description: 'Pitched Terracotta-Red Workshop Sheds (Buildings 1, 2, and 3)',
   },
   {
@@ -225,7 +249,7 @@ export const CVR_LANDMARKS: LandmarkLocation[] = [
     shortLabel: 'Cricket Oval',
     x: 82,
     y: 1.5,
-    z: 72,
+    z: 78,
     description: 'Athletic Turf Oval, Central Pitch & Stepped Spectator Pavilion',
   },
   {

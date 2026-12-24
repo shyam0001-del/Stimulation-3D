@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import { PhysicsWorld } from './PhysicsWorld';
 
+export const MOBILE_ZOOM_DISTANCES = [2.2, 3.6, 5.2, 8.2, 12.2] as const;
+
 export class ThirdPersonCamera {
   public camera: THREE.PerspectiveCamera;
   private domElement: HTMLElement;
@@ -35,11 +37,15 @@ export class ThirdPersonCamera {
 
   // Damping positions
   private currentFocus = new THREE.Vector3(25.0, 1.42, -184.0);
+  private prevDesiredFocus = new THREE.Vector3(25.0, 1.42, -184.0);
+  private hasPrevFocus = false;
   private currentPosition = new THREE.Vector3(25.0, 2.20, -189.15);
   private currentLookTarget = new THREE.Vector3(25.0, 2.20, -160.0);
 
   // Mouse / Pointer State
   public isPointerLocked = false;
+  private touchMode = false;
+  private mobileZoomLevel = 3;
   private isMouseDown = false;
   private prevMouseX = 0;
   private prevMouseY = 0;
@@ -91,10 +97,39 @@ export class ThirdPersonCamera {
     this.isPointerLocked = document.pointerLockElement === this.domElement;
   }
 
+  public setTouchMode(enabled: boolean): void {
+    this.touchMode = enabled;
+    if (enabled) {
+      this.isMouseDown = false;
+      this.exitPointerLock();
+    }
+  }
+
   public requestPointerLock(): void {
+    if (this.touchMode) return;
     if (!this.isPointerLocked) {
       this.domElement.requestPointerLock?.();
     }
+  }
+
+  public rotateByDelta(deltaX: number, deltaY: number, sensitivity = 0.0046): void {
+    this.theta -= deltaX * sensitivity;
+    this.pitch = THREE.MathUtils.clamp(this.pitch - deltaY * sensitivity, this.minPitch, this.maxPitch);
+  }
+
+  public getMobileZoomLevel(): number {
+    return this.mobileZoomLevel;
+  }
+
+  public setMobileZoomLevel(level: number): number {
+    const clamped = Math.max(1, Math.min(MOBILE_ZOOM_DISTANCES.length, Math.round(level)));
+    this.mobileZoomLevel = clamped;
+    this.targetDistance = THREE.MathUtils.clamp(
+      MOBILE_ZOOM_DISTANCES[clamped - 1],
+      this.minDistance,
+      this.maxDistance
+    );
+    return clamped;
   }
 
   public exitPointerLock(): void {
@@ -104,6 +139,7 @@ export class ThirdPersonCamera {
   }
 
   private onMouseDown(e: MouseEvent): void {
+    if (this.touchMode) return;
     if (e.button === 0) {
       this.isMouseDown = true;
       this.prevMouseX = e.clientX;
@@ -167,9 +203,29 @@ export class ThirdPersonCamera {
       targetPos.z
     );
 
-    // Smoothly damp focus following (single responsive spring-arm damper to prevent sprint-backward compression)
-    const targetLerp = 1 - Math.exp(-32.0 * dt);
-    this.currentFocus.lerp(desiredFocus, THREE.MathUtils.clamp(targetLerp, 0, 1));
+    // Smoothly track moving focus target using the exact analytical linear-velocity ODE
+    // solution over [0, dt] so variable frame timing never causes spring-arm lag oscillation.
+    const omega = 32.0;
+    const decay = Math.exp(-omega * dt);
+    if (!this.hasPrevFocus) {
+      this.prevDesiredFocus.copy(desiredFocus);
+      this.hasPrevFocus = true;
+      this.currentFocus.lerp(desiredFocus, THREE.MathUtils.clamp(1 - decay, 0, 1));
+    } else if (this.prevDesiredFocus.distanceToSquared(desiredFocus) > 4.0) {
+      this.currentFocus.copy(desiredFocus);
+      this.prevDesiredFocus.copy(desiredFocus);
+    } else if (dt > 1e-5) {
+      const invOmegaDt = 1.0 / (omega * dt);
+      const vxTermX = (desiredFocus.x - this.prevDesiredFocus.x) * invOmegaDt;
+      const vxTermY = (desiredFocus.y - this.prevDesiredFocus.y) * invOmegaDt;
+      const vxTermZ = (desiredFocus.z - this.prevDesiredFocus.z) * invOmegaDt;
+      this.currentFocus.set(
+        desiredFocus.x - vxTermX + decay * (this.currentFocus.x - this.prevDesiredFocus.x + vxTermX),
+        desiredFocus.y - vxTermY + decay * (this.currentFocus.y - this.prevDesiredFocus.y + vxTermY),
+        desiredFocus.z - vxTermZ + decay * (this.currentFocus.z - this.prevDesiredFocus.z + vxTermZ)
+      );
+      this.prevDesiredFocus.copy(desiredFocus);
+    }
 
     // 2. Smooth zoom damping
     const zoomLerp = 1 - Math.exp(-12.0 * dt);
@@ -194,9 +250,13 @@ export class ThirdPersonCamera {
     const forwardY = sinPitch;
     const forwardZ = -cosTheta * cosPitch;
 
-    // 4. Desired unobstructed camera position (with ground clipping guard)
+    // 4. Desired unobstructed camera position (with ground clipping guard, allowing subterranean cellar follow)
+    const effectiveMinY =
+      this.currentFocus.y < 0.8
+        ? Math.min(this.minGroundY, this.currentFocus.y - 1.05)
+        : this.minGroundY;
     const unobstructedX = this.currentFocus.x - forwardX * this.distance;
-    const unobstructedY = Math.max(this.minGroundY, this.currentFocus.y - forwardY * this.distance);
+    const unobstructedY = Math.max(effectiveMinY, this.currentFocus.y - forwardY * this.distance);
     const unobstructedZ = this.currentFocus.z - forwardZ * this.distance;
 
     // 5. Spring-arm collision detection: raycast from actual desiredFocus toward unobstructed camera,
@@ -230,7 +290,7 @@ export class ThirdPersonCamera {
     // 6. Final camera position placed BEHIND character along line of sight (no secondary position lag)
     this.currentPosition.set(
       this.currentFocus.x - forwardX * this.collisionDistance,
-      Math.max(this.minGroundY, this.currentFocus.y - forwardY * this.collisionDistance),
+      Math.max(effectiveMinY, this.currentFocus.y - forwardY * this.collisionDistance),
       this.currentFocus.z - forwardZ * this.collisionDistance
     );
 
@@ -273,13 +333,15 @@ export class ThirdPersonCamera {
       this.pitch = THREE.MathUtils.clamp(phiOrPitch, this.minPitch, this.maxPitch);
     }
 
-    this.distance = THREE.MathUtils.clamp(distance, this.minDistance, this.maxDistance);
+    const baseDist = this.touchMode ? MOBILE_ZOOM_DISTANCES[this.mobileZoomLevel - 1] : distance;
+    this.distance = THREE.MathUtils.clamp(baseDist, this.minDistance, this.maxDistance);
     this.targetDistance = this.distance;
     this.collisionDistance = this.distance;
 
     if (target) {
       this.currentFocus.set(target.x, target.y + 0.8, target.z);
     }
+    this.hasPrevFocus = false;
 
     const cosPitch = Math.cos(this.pitch);
     const sinPitch = Math.sin(this.pitch);

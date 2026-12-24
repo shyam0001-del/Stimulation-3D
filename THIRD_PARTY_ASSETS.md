@@ -135,3 +135,35 @@ All runtime audio files are stored locally under `public/audio/environment/` in 
 - **Asset Title 2**: Audio Hörbild Grillenzirpen - nachts um 3 im Föhrenwald Mödling.ogg
   - **Author**: DrTrumpet | **Source**: [Wikimedia Commons](https://commons.wikimedia.org/wiki/File%3AAudio_H%C3%B6rbild_Grillenzirpen_-_nachts_um_3_im_F%C3%B6hrenwald_M%C3%B6dling.ogg) | **License**: [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0)
 - **Modifications**: Extracted 8.5s and 14.0s steady nocturnal cricket chorus segments with equal-power loop crossfades and gentle low-level normalization.
+
+---
+
+## 7. Humanoid Locomotion & Action Animations (Archived / Inactive)
+
+Stored locally under `public/animations/locomotion/` (`.glb` with `EXT_meshopt_compression`) for optional future evaluation; **not loaded or activated at runtime**.
+
+- **Asset Title**: Mesh2Motion Humanoid Animation Library (`idle-subtle`, `walk`, `walk-formal`, `walk-backwards`, `jog`, `sprint`, `strafe-left`, `strafe-right`, `turn-left-90`, `turn-right-90`, `jump-start`, `jump-air`, `jump-land`, `jump-running`, `freefall`, `rest-pose`)
+- **Authors**: Scott Petrovic & Quaternius (Universal Animation Library / Mesh2Motion Project)
+- **Source**: [Mesh2Motion GitHub (`scottpetrovic/mesh2motion-app`)](https://github.com/scottpetrovic/mesh2motion-app/tree/main/static/assets/human/animations)
+- **License**: [CC0 1.0 Universal (Public Domain Dedication)](https://github.com/scottpetrovic/mesh2motion-app/blob/main/LICENSE-CC0.MD)
+
+---
+
+## 8. Character Footstep Audio (User-Supplied)
+
+- **File**: `public/audio/footsteps/walkingsound.mp3`
+- **Author / Source**: User-provided original footstep recording (`walkingsound.mp3`, 4.968 s, 24 kHz stereo MP3)
+- **Usage**: Preserved untouched at `public/audio/footsteps/walkingsound.mp3`; 8 distinct footstep impacts are sliced at their natural quiet boundaries into runtime `AudioBuffer` slices and synchronized to Remy and Aarav's left/right foot strikes in `FootstepAudioSystem.ts`.
+
+---
+
+## 9. Humanoid Traversal Animations (Upgrade 15 Phase B)
+
+Stored locally under `public/animations/traversal/` and retargeted cleanly onto both `remy.glb` and `avatar_male.glb` without altering the locked base locomotion (`idle`, `walk`, `run`) cycles.
+
+- **Supported Vault, Freefall & Landing (`VaultFence.fbx`, `FallIdle.fbx`, `FallingToLanding.fbx`)**:
+  - **Source**: Adobe Mixamo humanoid motion clips packaged with MIT tooling in [knela96/Dynamic-Parkour-System](https://github.com/knela96/Dynamic-Parkour-System) (`VaultFence.fbx`, `Fall Idle.fbx`, `Falling To Landing.fbx`).
+  - **License**: Adobe Mixamo Terms of Service / EULA (free royalty-free use in interactive applications/games; **not CC0**). Repo code under MIT License (Èric Canela).
+- **1 m Climb-Up & Heavy Landing Clips (`ClimbUp_1m.glb`, `LandThreePoint.glb`, `ParkourRoll.glb`)**:
+  - **Author / Source**: Quaternius / Mesh2Motion (`app.mesh2motion.org/assets/human/animations/` — `climbup-1m-rm.glb`, `land-three-point.glb`, `roll-rm.glb`).
+  - **License**: [CC0 1.0 Universal (Public Domain Dedication)](https://creativecommons.org/publicdomain/zero/1.0/).

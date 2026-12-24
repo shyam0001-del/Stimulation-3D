@@ -1,7 +1,11 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { GameEngine } from './game/GameEngine';
+import { MobileInputAdapter } from './game/MobileInputAdapter';
 import { SandboxHUD } from './components/SandboxHUD';
+import { MobileHUD } from './components/MobileHUD';
 import { CharacterSelectModal } from './components/CharacterSelectModal';
+import { useMobileViewport, detectMobileViewport } from './utils/mobileDetect';
+import { requestImmersiveMobileFullscreen } from './utils/mobileFullscreen';
 import { GameState, CharacterPreset, CHARACTER_PRESETS, AudioSettingsState } from './types/game';
 import { Loader2 } from 'lucide-react';
 
@@ -22,6 +26,8 @@ const INITIAL_GAME_STATE: GameState = {
 export const App: React.FC = () => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<GameEngine | null>(null);
+  const mobileInputRef = useRef<MobileInputAdapter | null>(null);
+  const { isMobile, isPortrait } = useMobileViewport();
   const [gameState, setGameState] = useState<GameState>(INITIAL_GAME_STATE);
   const [isLoading, setIsLoading] = useState(true);
   const [loadingError, setLoadingError] = useState<string | null>(null);
@@ -62,6 +68,8 @@ export const App: React.FC = () => {
 
     const engine = new GameEngine(canvas);
     engineRef.current = engine;
+    const mobileAdapter = new MobileInputAdapter(engine);
+    mobileInputRef.current = mobileAdapter;
 
     const setupEngine = async () => {
       try {
@@ -78,6 +86,7 @@ export const App: React.FC = () => {
         });
 
         engine.start();
+        engine.setTouchMode(detectMobileViewport().isMobile);
         setIsLoading(false);
         (window as unknown as { __gameEngine?: GameEngine }).__gameEngine = engine;
 
@@ -108,28 +117,38 @@ export const App: React.FC = () => {
     return () => {
       isMounted = false;
       window.removeEventListener('keydown', handleKeyDown);
+      mobileAdapter.dispose();
+      mobileInputRef.current = null;
       engine.dispose();
       engineRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    engineRef.current?.setTouchMode(isMobile);
+  }, [isMobile]);
 
   const handleResetPosition = useCallback(() => {
     engineRef.current?.resetPlayerPosition();
   }, []);
 
   const handleRequestPointerLock = useCallback(() => {
+    if (isMobile) return;
     engineRef.current?.requestPointerLock();
-  }, []);
+  }, [isMobile]);
 
   const handleTeleport = useCallback((x: number, y: number, z: number) => {
     engineRef.current?.teleportPlayer(x, y, z);
   }, []);
 
   const handleSelectPreset = useCallback(async (preset: CharacterPreset) => {
+    if (isMobile) {
+      requestImmersiveMobileFullscreen();
+    }
     if (engineRef.current) {
       await engineRef.current.selectCharacter(preset);
     }
-  }, []);
+  }, [isMobile]);
 
   const handleUploadCustomGlb = useCallback(async (fileUrl: string) => {
     if (engineRef.current) {
@@ -138,9 +157,12 @@ export const App: React.FC = () => {
   }, []);
 
   const handleCloseCharacterModal = useCallback(() => {
+    if (isMobile) {
+      requestImmersiveMobileFullscreen();
+    }
     setIsCharacterModalOpen(false);
     setIsInitialLaunch(false);
-  }, []);
+  }, [isMobile]);
 
   const handleSetRealTime = useCallback(() => {
     engineRef.current?.setRealTimeMode();
@@ -164,19 +186,21 @@ export const App: React.FC = () => {
   }, []);
 
   const handleUpdateAudio = useCallback(
-    (patch: Partial<Pick<AudioSettingsState, 'masterVolume' | 'environmentalVolume' | 'birdVolume' | 'windVolume' | 'muted'>>) => {
+    (patch: Partial<Pick<AudioSettingsState, 'masterVolume' | 'environmentalVolume' | 'birdVolume' | 'windVolume' | 'footstepVolume' | 'muted'>>) => {
       engineRef.current?.updateAudioSettings(patch);
     },
     []
   );
 
   return (
-    <div className="relative w-screen h-screen overflow-hidden bg-slate-950 font-sans select-none">
+    <div className="relative w-full h-full w-[100dvw] h-[100dvh] overflow-hidden bg-slate-950 font-sans select-none">
       {/* 3D WebGL Canvas */}
       <canvas
         ref={canvasRef}
-        onClick={handleRequestPointerLock}
-        className="w-full h-full block cursor-grab active:cursor-grabbing outline-none"
+        onClick={isMobile ? undefined : handleRequestPointerLock}
+        className={`w-full h-full block outline-none ${
+          isMobile ? 'touch-none' : 'cursor-grab active:cursor-grabbing'
+        }`}
       />
 
       {/* Loading Overlay */}
@@ -208,19 +232,29 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      {/* Minimalist HUD Overlay */}
+      {/* Responsive HUD Overlay (Isolated Desktop vs Mobile Landscape HUD) */}
       {!isLoading && !loadingError && isHudVisible && (
-        <SandboxHUD
-          state={gameState}
-          onResetPosition={handleResetPosition}
-          onRequestPointerLock={handleRequestPointerLock}
-          onTeleport={handleTeleport}
-          onOpenCharacterSelect={() => setIsCharacterModalOpen(true)}
-          onSetRealTime={handleSetRealTime}
-          onPreviewMinutes={handlePreviewMinutes}
-          onToggleAccelerated={handleToggleAccelerated}
-          onUpdateAudio={handleUpdateAudio}
-        />
+        isMobile ? (
+          <MobileHUD
+            state={gameState}
+            isPortrait={isPortrait}
+            mobileInput={mobileInputRef.current}
+            onTeleport={handleTeleport}
+            onUpdateAudio={handleUpdateAudio}
+          />
+        ) : (
+          <SandboxHUD
+            state={gameState}
+            onResetPosition={handleResetPosition}
+            onRequestPointerLock={handleRequestPointerLock}
+            onTeleport={handleTeleport}
+            onOpenCharacterSelect={() => setIsCharacterModalOpen(true)}
+            onSetRealTime={handleSetRealTime}
+            onPreviewMinutes={handlePreviewMinutes}
+            onToggleAccelerated={handleToggleAccelerated}
+            onUpdateAudio={handleUpdateAudio}
+          />
+        )
       )}
 
       {/* Interactive Student Character Selector Modal */}
